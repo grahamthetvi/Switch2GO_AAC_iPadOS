@@ -18,6 +18,8 @@ Switch2Go ships **MediaPipe Tasks Vision** for on-device face/iris tracking (and
 | iOS | `MediaPipeTasksVision`, `MediaPipeTasksCommon` (CocoaPods) |
 | Web | `@mediapipe/tasks-vision` |
 
+The shared Kotlin module also includes 26 vertices of MediaPipe's canonical 3D face model (`canonical_face_model.obj`) for head pose estimation (`shared/.../headpose/CanonicalFaceModel.kt`).
+
 - **Copyright:** The MediaPipe Authors  
 - **Project:** https://github.com/google/mediapipe  
 - **License:** [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)

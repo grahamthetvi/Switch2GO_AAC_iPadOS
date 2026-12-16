@@ -27,7 +27,15 @@ struct DwellActivation: Equatable {
 /// Manages dwell-based selection for gaze, switch, and scanning input.
 class DwellSelectionManager: ObservableObject {
     /// The button currently being hovered over (nil if none)
-    @Published var hoveredButtonId: String?
+    @Published var hoveredButtonId: String? {
+        didSet { refreshSnapTarget() }
+    }
+
+    /// Where to draw the pointer while button snapping is on: the centre of the
+    /// hovered button. Nil means draw it at the gaze point. Dwell hit-testing
+    /// always uses the real gaze point, so a snapped pointer cannot hold itself
+    /// on a button.
+    @Published private(set) var snapTarget: CGPoint?
 
     /// Dwell progress for the hovered button (0.0 to 1.0)
     @Published var dwellProgress: Double = 0
@@ -50,7 +58,25 @@ class DwellSelectionManager: ObservableObject {
     @Published var scanHighlightedButtonId: String?
 
     /// Whether dwell selection is enabled
-    var isEnabled: Bool = true
+    var isEnabled: Bool = true {
+        didSet {
+            guard oldValue != isEnabled else { return }
+            refreshSnapTarget()
+        }
+    }
+
+    /// Button snapping: a button captures the pointer from up to
+    /// `snapDistance` points outside its edge, and the pointer is drawn at
+    /// the button's centre (`snapTarget`) while it is hovered.
+    var snappingEnabled: Bool = false {
+        didSet {
+            guard oldValue != snappingEnabled else { return }
+            refreshSnapTarget()
+        }
+    }
+
+    /// How far outside a button's edge it captures the pointer when snapping is on.
+    var snapDistance: CGFloat = 60
 
     /// When set, only these button IDs participate in hit-testing and activation.
     /// Used during fullscreen media playback to ignore phrase tiles behind the overlay.
@@ -108,6 +134,7 @@ class DwellSelectionManager: ObservableObject {
         if let hovered = hoveredButtonId, !isButtonAllowed(hovered) {
             cancelDwell()
         }
+        refreshSnapTarget()
     }
 
     /// Register a button's frame for hit-testing.
@@ -119,6 +146,9 @@ class DwellSelectionManager: ObservableObject {
         buttonFrames[id] = frame
         if isNew {
             orderedButtonIds.append(id)
+        }
+        if id == hoveredButtonId {
+            refreshSnapTarget()
         }
     }
 
@@ -240,7 +270,7 @@ class DwellSelectionManager: ObservableObject {
             if core.contains(position) {
                 unpadded.append((id, frame))
             } else if !holdInterior,
-                      frame.insetBy(dx: -hitTestPadding, dy: -hitTestPadding).contains(position) {
+                      frame.insetBy(dx: -effectiveHitTestPadding, dy: -effectiveHitTestPadding).contains(position) {
                 padded.append((id, frame))
             }
         }
@@ -254,13 +284,59 @@ class DwellSelectionManager: ObservableObject {
            let frame = buttonFrames[current] {
             let retention = releaseAfterActivation
                 ? postActivationRetentionFrame(for: frame)
-                : frame.insetBy(dx: -exitMargin, dy: -exitMargin)
+                : frame.insetBy(dx: -effectiveExitMargin, dy: -effectiveExitMargin)
             if retention.contains(position) {
                 return current
             }
         }
 
-        return nearestButtonId(padded, to: position)
+        // With snapping, padding can be wide, so pick the closest edge rather
+        // than the closest centre (a big tile's centre can be far away).
+        return snappingEnabled
+            ? nearestEdgeButtonId(padded, to: position)
+            : nearestButtonId(padded, to: position)
+    }
+
+    /// Padding around each button that still counts as a hit.
+    private var effectiveHitTestPadding: CGFloat {
+        snappingEnabled ? max(hitTestPadding, snapDistance) : hitTestPadding
+    }
+
+    /// Margin the pointer can drift outside the hovered button before leaving it.
+    /// Never smaller than the snap distance, or a snapped button would be
+    /// dropped and grabbed again on alternate frames.
+    private var effectiveExitMargin: CGFloat {
+        snappingEnabled ? max(exitMargin, snapDistance) : exitMargin
+    }
+
+    private func nearestEdgeButtonId(_ hits: [(id: String, frame: CGRect)], to position: CGPoint) -> String? {
+        hits.min { a, b in
+            Self.distance(from: position, to: a.frame) < Self.distance(from: position, to: b.frame)
+        }?.id
+    }
+
+    /// Distance from a point to the nearest edge of a rectangle (0 inside it).
+    static func distance(from point: CGPoint, to rect: CGRect) -> CGFloat {
+        let dx = max(rect.minX - point.x, 0, point.x - rect.maxX)
+        let dy = max(rect.minY - point.y, 0, point.y - rect.maxY)
+        return hypot(dx, dy)
+    }
+
+    private func refreshSnapTarget() {
+        // Settings are applied from the camera queue; publish on main only.
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.refreshSnapTarget() }
+            return
+        }
+        var target: CGPoint?
+        if snappingEnabled, isEnabled,
+           let id = hoveredButtonId, isButtonAllowed(id),
+           let frame = buttonFrames[id] {
+            target = CGPoint(x: frame.midX, y: frame.midY)
+        }
+        if target != snapTarget {
+            snapTarget = target
+        }
     }
 
     private func postActivationRetentionFrame(for frame: CGRect) -> CGRect {

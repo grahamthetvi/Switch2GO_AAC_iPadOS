@@ -1,9 +1,12 @@
 package com.vocable.eyetracking
 
 import com.vocable.eyetracking.calibration.GazeCalibration
+import com.vocable.eyetracking.headpose.FaceFitHeadPose
+import com.vocable.eyetracking.headpose.FaceFitHeadPoseSolver
 import com.vocable.eyetracking.models.*
 import com.vocable.eyetracking.smoothing.AdaptiveKalmanFilter2D
 import com.vocable.eyetracking.smoothing.KalmanFilter2D
+import com.vocable.eyetracking.smoothing.OneEuroFilter2D
 import com.vocable.platform.FaceLandmarkDetector
 import com.vocable.platform.Logger
 import com.vocable.platform.Storage
@@ -14,7 +17,7 @@ import com.vocable.platform.Storage
  * This class orchestrates the entire gaze tracking pipeline:
  * 1. Face landmark detection (via platform-specific detector)
  * 2. Gaze calculation (pure Kotlin math)
- * 3. Smoothing/filtering (Kalman filters)
+ * 3. Smoothing/filtering (Kalman or One Euro filters)
  * 4. Calibration application
  * 5. Screen coordinate mapping
  *
@@ -31,10 +34,13 @@ class GazeTracker(
     // Gaze calculation
     private val gazeCalculator = IrisGazeCalculator()
     private val eyeball3DCalculator = Eyeball3DGazeCalculator()
+    private val faceFitSolver = FaceFitHeadPoseSolver()
+    private var lastFaceFit: FaceFitHeadPose? = null
 
     // Smoothing filters
     private val kalmanFilter = KalmanFilter2D()
     private val adaptiveKalmanFilter = AdaptiveKalmanFilter2D()
+    private val oneEuroFilter = OneEuroFilter2D()
 
     // Calibration
     private val calibration = GazeCalibration(
@@ -47,6 +53,7 @@ class GazeTracker(
     var smoothingMode: SmoothingMode = SmoothingMode.ADAPTIVE_KALMAN
     var eyeSelection: EyeSelection = EyeSelection.BOTH_EYES
     var trackingMethod: TrackingMethod = TrackingMethod.IRIS_2D
+    var headPoseMethod: HeadPoseMethod = HeadPoseMethod.CLASSIC
 
     /**
      * Set the lerp interpolation factor for SIMPLE_LERP and COMBINED modes.
@@ -55,6 +62,16 @@ class GazeTracker(
      */
     fun setLerpFactor(factor: Float) {
         lerpFactor = factor.coerceIn(0.05f, 1.0f)
+    }
+
+    /**
+     * Tune the ONE_EURO smoothing mode.
+     * @param minCutoffHz Smoothing while the eyes rest (lower = steadier).
+     * @param beta How quickly the cursor catches up on a jump (higher = faster).
+     */
+    fun setOneEuroParameters(minCutoffHz: Float, beta: Float) {
+        oneEuroFilter.minCutoffHz = minCutoffHz.coerceIn(0.05f, 10f)
+        oneEuroFilter.beta = beta.coerceIn(0f, 10f)
     }
 
     /**
@@ -124,6 +141,50 @@ class GazeTracker(
         const val RIGHT_IRIS_CENTER = 473
         const val RIGHT_EYE_TOP = 386
         const val RIGHT_EYE_BOTTOM = 374
+
+        // FACE_FIT_3D gives real degrees. Head-pose compensation was tuned on
+        // the classic estimator's units, so the fit is converted to those units
+        // as measured on the canonical face filling about a quarter of the
+        // frame width (see FaceFitHeadPoseSolverTest / docs). The classic yaw
+        // also grows as the user moves closer; the converted fit does not.
+        internal const val IRIS_YAW_UNITS_PER_DEGREE = 0.14f
+        internal const val EYEBALL_YAW_UNITS_PER_DEGREE = 0.32f
+        internal const val PITCH_UNITS_PER_DEGREE = 1.57f
+        private const val CLASSIC_ANGLE_LIMIT = 45f
+    }
+
+    /**
+     * Last successful 3D face fit (real degrees), or null when the classic
+     * method is in use or the fit was rejected on the latest frame.
+     */
+    fun getLastFaceFit(): FaceFitHeadPose? = lastFaceFit
+
+    /**
+     * Head pose for compensation, in the classic estimator's units.
+     * Uses the 3D face fit when selected, falling back to [classic] when the
+     * fit is rejected (missing landmarks or a poor fit).
+     */
+    private fun headPoseForCompensation(
+        landmarks: List<LandmarkPoint>,
+        frameWidth: Float,
+        frameHeight: Float,
+        yawUnitsPerDegree: Float,
+        classic: () -> Triple<Float, Float, Float>
+    ): Triple<Float, Float, Float> {
+        if (headPoseMethod == HeadPoseMethod.FACE_FIT_3D) {
+            val fit = faceFitSolver.solve(landmarks, frameWidth, frameHeight)
+            lastFaceFit = fit
+            if (fit != null) {
+                return Triple(
+                    (fit.yaw * yawUnitsPerDegree).coerceIn(-CLASSIC_ANGLE_LIMIT, CLASSIC_ANGLE_LIMIT),
+                    (fit.pitch * PITCH_UNITS_PER_DEGREE).coerceIn(-CLASSIC_ANGLE_LIMIT, CLASSIC_ANGLE_LIMIT),
+                    fit.roll.coerceIn(-CLASSIC_ANGLE_LIMIT, CLASSIC_ANGLE_LIMIT)
+                )
+            }
+        } else {
+            lastFaceFit = null
+        }
+        return classic()
     }
 
     /**
@@ -144,13 +205,15 @@ class GazeTracker(
     }
 
     private fun process2D(
-        landmarks: List<com.vocable.eyetracking.models.LandmarkPoint>,
+        landmarks: List<LandmarkPoint>,
         frameWidth: Float,
         frameHeight: Float,
         timestampMs: Long = 0L
     ): GazeResult? {
         // Estimate head pose
-        val (headYaw, headPitch, headRoll) = gazeCalculator.estimateHeadPose(landmarks)
+        val (headYaw, headPitch, headRoll) = headPoseForCompensation(
+            landmarks, frameWidth, frameHeight, IRIS_YAW_UNITS_PER_DEGREE
+        ) { gazeCalculator.estimateHeadPose(landmarks) }
 
         // Detect blinks (EAR-based, distance-invariant)
         val leftBlink = if (landmarks.size > maxOf(LEFT_EYE_TOP, LEFT_EYE_BOTTOM, LEFT_EYE_OUTER, LEFT_EYE_INNER)) {
@@ -275,16 +338,14 @@ class GazeTracker(
     }
 
     private fun process3D(
-        landmarks: List<com.vocable.eyetracking.models.LandmarkPoint>,
+        landmarks: List<LandmarkPoint>,
         frameWidth: Float,
         frameHeight: Float,
         timestampMs: Long = 0L
     ): GazeResult? {
-        val (headYaw, headPitch, headRoll) = eyeball3DCalculator.estimateHeadPose(
-            landmarks,
-            frameWidth,
-            frameHeight
-        )
+        val (headYaw, headPitch, headRoll) = headPoseForCompensation(
+            landmarks, frameWidth, frameHeight, EYEBALL_YAW_UNITS_PER_DEGREE
+        ) { eyeball3DCalculator.estimateHeadPose(landmarks, frameWidth, frameHeight) }
 
         val leftBlink = eyeball3DCalculator.detectBlink(
             landmarks,
@@ -435,6 +496,10 @@ class GazeTracker(
                     Pair(nx, ny)
                 }
             }
+            SmoothingMode.ONE_EURO -> {
+                val filtered = oneEuroFilter.update(gazeX, gazeY, dt)
+                Pair(filtered[0], filtered[1])
+            }
         }
     }
 
@@ -473,11 +538,13 @@ class GazeTracker(
     fun reset() {
         kalmanFilter.reset()
         adaptiveKalmanFilter.reset()
+        oneEuroFilter.reset()
         oldGazeX = null
         oldGazeY = null
         lastGazeX = null
         lastGazeY = null
         lastSmoothTimestampNs = null
+        lastFaceFit = null
     }
 
     /**

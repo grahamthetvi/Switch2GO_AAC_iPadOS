@@ -45,13 +45,22 @@ enum class TrackingMethod {
 }
 
 /**
+ * How the head's turn and tilt are estimated for head-pose compensation.
+ */
+enum class HeadPoseMethod {
+    CLASSIC,      // Ratios between a few landmarks (original method)
+    FACE_FIT_3D   // 3D fit of MediaPipe's canonical face to the landmarks
+}
+
+/**
  * Smoothing mode for gaze filtering.
  */
 enum class SmoothingMode {
     SIMPLE_LERP,      // Simple linear interpolation
     KALMAN_FILTER,    // Standard Kalman filter
     ADAPTIVE_KALMAN,  // Adaptive Kalman with velocity-based noise
-    COMBINED          // Combined Kalman + Lerp
+    COMBINED,         // Combined Kalman + Lerp
+    ONE_EURO          // Speed-adaptive low-pass (One Euro filter)
 }
 
 /**

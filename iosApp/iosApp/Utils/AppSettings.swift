@@ -16,6 +16,9 @@ class AppSettings: ObservableObject {
         static let useGPU = "useGPU"
         static let trackingMode = "trackingMode"
         static let smoothingMode = "smoothingMode"
+        static let headPoseMethod = "headPoseMethod"
+        static let buttonSnapping = "buttonSnapping"
+        static let buttonSnapDistance = "buttonSnapDistance"
         static let eyeSelection = "eyeSelection"
         static let gazeAmplification = "gazeAmplification"
         static let enableOutOfBoundsHiding = "enableOutOfBoundsHiding"
@@ -141,13 +144,38 @@ class AppSettings: ObservableObject {
         }
     }
     
-    /// Smoothing mode: "none", "simple", "kalman", "adaptive", "combined"
+    /// Smoothing mode: "none", "simple", "kalman", "adaptive", "combined", "oneEuro"
     @Published var smoothingMode: String {
         didSet {
             defaults.set(smoothingMode, forKey: Keys.smoothingMode)
         }
     }
     
+    /// Head angle estimate used for eye-gaze head compensation:
+    /// "classic" (landmark ratios) or "faceFit3D" (3D fit of MediaPipe's face model).
+    @Published var headPoseMethod: String {
+        didSet {
+            defaults.set(headPoseMethod, forKey: Keys.headPoseMethod)
+        }
+    }
+
+    /// Snap the gaze pointer onto the button it is near.
+    @Published var buttonSnapping: Bool {
+        didSet {
+            defaults.set(buttonSnapping, forKey: Keys.buttonSnapping)
+        }
+    }
+
+    /// How far (points) outside a button the pointer is pulled onto it.
+    @Published var buttonSnapDistance: Double {
+        didSet {
+            defaults.set(buttonSnapDistance, forKey: Keys.buttonSnapDistance)
+        }
+    }
+
+    /// Choices for `buttonSnapDistance`.
+    static let buttonSnapDistanceRange = 20.0...120.0
+
     /// Eye selection: "both", "left", "right"
     @Published var eyeSelection: String {
         didSet {
@@ -427,6 +455,9 @@ class AppSettings: ObservableObject {
         self.useGPU = defaults.object(forKey: Keys.useGPU) as? Bool ?? false
         self.trackingMode = defaults.string(forKey: Keys.trackingMode) ?? "2D"
         self.smoothingMode = defaults.string(forKey: Keys.smoothingMode) ?? "adaptive"
+        self.headPoseMethod = defaults.string(forKey: Keys.headPoseMethod) ?? "classic"
+        self.buttonSnapping = defaults.object(forKey: Keys.buttonSnapping) as? Bool ?? false
+        self.buttonSnapDistance = defaults.object(forKey: Keys.buttonSnapDistance) as? Double ?? 60.0
         self.eyeSelection = defaults.string(forKey: Keys.eyeSelection) ?? "both"
         self.gazeAmplification = defaults.object(forKey: Keys.gazeAmplification) as? Double ?? 1.0
         self.enableOutOfBoundsHiding = defaults.object(forKey: Keys.enableOutOfBoundsHiding) as? Bool ?? true
@@ -485,6 +516,9 @@ class AppSettings: ObservableObject {
         useGPU = false
         trackingMode = "2D"
         smoothingMode = "adaptive"
+        headPoseMethod = "classic"
+        buttonSnapping = false
+        buttonSnapDistance = 60.0
         eyeSelection = "both"
         gazeAmplification = 1.0
         enableOutOfBoundsHiding = true
@@ -542,6 +576,9 @@ class AppSettings: ObservableObject {
             Keys.useGPU: .bool(useGPU),
             Keys.trackingMode: .string(trackingMode),
             Keys.smoothingMode: .string(smoothingMode),
+            Keys.headPoseMethod: .string(headPoseMethod),
+            Keys.buttonSnapping: .bool(buttonSnapping),
+            Keys.buttonSnapDistance: .double(buttonSnapDistance),
             Keys.eyeSelection: .string(eyeSelection),
             Keys.gazeAmplification: .double(gazeAmplification),
             Keys.enableOutOfBoundsHiding: .bool(enableOutOfBoundsHiding),
@@ -593,6 +630,11 @@ class AppSettings: ObservableObject {
         if let v = snapshot[Keys.useGPU]?.boolValue { useGPU = v }
         if let v = snapshot[Keys.trackingMode]?.stringValue { trackingMode = v }
         if let v = snapshot[Keys.smoothingMode]?.stringValue { smoothingMode = v }
+        if let v = snapshot[Keys.headPoseMethod]?.stringValue { headPoseMethod = v }
+        if let v = snapshot[Keys.buttonSnapping]?.boolValue { buttonSnapping = v }
+        if let v = snapshot[Keys.buttonSnapDistance]?.doubleValue {
+            buttonSnapDistance = min(max(v, Self.buttonSnapDistanceRange.lowerBound), Self.buttonSnapDistanceRange.upperBound)
+        }
         if let v = snapshot[Keys.eyeSelection]?.stringValue { eyeSelection = v }
         if let v = snapshot[Keys.gazeAmplification]?.doubleValue { gazeAmplification = v }
         if let v = snapshot[Keys.enableOutOfBoundsHiding]?.boolValue { enableOutOfBoundsHiding = v }

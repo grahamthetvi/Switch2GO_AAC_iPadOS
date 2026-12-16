@@ -38,9 +38,12 @@ class AppSettingsTests: XCTestCase {
     }
     
     func testSmoothingModeOptions() {
-        let validModes = ["none", "simple", "kalman", "adaptive", "combined"]
+        let validModes = ["none", "simple", "kalman", "adaptive", "combined", "oneEuro"]
         settings.smoothingMode = "adaptive"
         XCTAssertTrue(validModes.contains(settings.smoothingMode))
+        settings.smoothingMode = CursorOneEuroFilter.settingValue
+        XCTAssertEqual(settings.smoothingMode, "oneEuro")
+        settings.smoothingMode = "adaptive"
     }
     
     func testEyeSelectionOptions() {

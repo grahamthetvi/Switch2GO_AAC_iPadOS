@@ -335,6 +335,7 @@ class GazeTrackingManager: ObservableObject {
         gazeTracker?.eyeSelection = mapEyeSelection(settings.eyeSelection)
         gazeTracker?.smoothingMode = mapSmoothingMode(settings.smoothingMode)
         gazeTracker?.trackingMethod = mapTrackingMethod(settings.trackingMode)
+        gazeTracker?.headPoseMethod = mapHeadPoseMethod(settings.headPoseMethod)
         gazeTracker?.setLerpFactor(factor: mapSensitivityToLerp(settings.sensitivity))
         applyGazeCameraOffset(settings)
         _ = gazeTracker?.loadCalibration()
@@ -356,11 +357,29 @@ class GazeTrackingManager: ObservableObject {
     private func applySelectionModeBehavior(_ settings: AppSettings) {
         let bodyMode = Self.isBodyGestureMode(settings.selectionMode)
         dwellManager.isEnabled = !bodyMode && settings.selectionMode != "none"
+        applyButtonSnapping(settings, bodyMode: bodyMode)
         if bodyMode {
             isCursorVisible = false
         }
     }
     
+    /// Button snapping applies to the pointer modes (eye gaze and head).
+    /// Called from the camera queue, so the dwell manager is updated on main.
+    private func applyButtonSnapping(_ settings: AppSettings, bodyMode: Bool) {
+        let enabled = settings.buttonSnapping && !bodyMode && settings.selectionMode != "none"
+        let distance = CGFloat(settings.buttonSnapDistance)
+        let apply = { [weak self] in
+            guard let dwell = self?.dwellManager else { return }
+            if dwell.snapDistance != distance { dwell.snapDistance = distance }
+            if dwell.snappingEnabled != enabled { dwell.snappingEnabled = enabled }
+        }
+        if Thread.isMainThread {
+            apply()
+        } else {
+            DispatchQueue.main.async(execute: apply)
+        }
+    }
+
     func stopTracking() {
         trackingEpoch += 1
         let wasTracking = isTracking
@@ -1212,8 +1231,13 @@ class GazeTrackingManager: ObservableObject {
         case "kalman": return .kalmanFilter
         case "adaptive": return .adaptiveKalman
         case "combined": return .combined
+        case CursorOneEuroFilter.settingValue: return .oneEuro
         default: return .adaptiveKalman
         }
+    }
+
+    private func mapHeadPoseMethod(_ mode: String) -> HeadPoseMethod {
+        mode == "faceFit3D" ? .faceFit3d : .classic
     }
 
     private func mapTrackingMethod(_ mode: String) -> TrackingMethod {
@@ -1236,7 +1260,10 @@ class GazeTrackingManager: ObservableObject {
         gazeTracker.eyeSelection = mapEyeSelection(settings.eyeSelection)
         gazeTracker.smoothingMode = mapSmoothingMode(settings.smoothingMode)
         gazeTracker.trackingMethod = mapTrackingMethod(settings.trackingMode)
+        gazeTracker.headPoseMethod = mapHeadPoseMethod(settings.headPoseMethod)
         gazeTracker.setLerpFactor(factor: mapSensitivityToLerp(settings.sensitivity))
+        let oneEuro = CursorOneEuroFilter.parameters(forSensitivity: settings.sensitivity)
+        gazeTracker.setOneEuroParameters(minCutoffHz: oneEuro.minCutoffHz, beta: oneEuro.beta)
     }
 
     /// Map the integer sensitivity setting (0/1/2) to a lerp factor (0-1).
