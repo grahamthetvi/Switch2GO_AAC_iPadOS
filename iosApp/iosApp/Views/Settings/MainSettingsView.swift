@@ -179,6 +179,8 @@ struct MainSettingsView: View {
                         }
 
                         if showDebugLog {
+                            SelfCalibratingGazeDeveloperPanel(settings: settings)
+
                             NavigationLink(destination: DebugLogView()) {
                                 settingsRow(
                                     title: "Debug Log",
@@ -249,6 +251,8 @@ struct MainSettingsView: View {
                             .padding()
                             .background(Color(UIColor.secondarySystemBackground))
                             .cornerRadius(12)
+
+                            CameraQualityDeveloperPanel(settings: settings)
                         }
                     }
                     .padding(.horizontal)
@@ -378,4 +382,104 @@ struct MainSettingsView: View {
 
 #Preview {
     MainSettingsView()
+}
+
+/// Developer-mode controls for self-calibrating eye gaze (beta).
+private struct SelfCalibratingGazeDeveloperPanel: View {
+    @ObservedObject var settings: AppSettings
+    @ObservedObject private var monitor = SelfCalibrationMonitor.shared
+    @State private var confirmReset = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle(isOn: $settings.selfCalibratingGaze) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Self-Calibrating Eye Gaze (Beta)")
+                        .font(.headline)
+                    Text("No calibration screen. Learns from the student's own dwell selections and from recenter. Eye gaze mode only. Turns Center Stage off while on.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if settings.selfCalibratingGaze {
+                Toggle(isOn: $settings.childFaceSize) {
+                    Text("Child-Sized Face")
+                        .font(.subheadline)
+                }
+
+                Text(monitor.statusText)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .accessibilityLabel(Text("Self-calibration status: \(monitor.statusText)"))
+
+                Button(role: .destructive) {
+                    confirmReset = true
+                } label: {
+                    Text("Reset What It Has Learned")
+                }
+                .confirmationDialog(
+                    "Forget everything self-calibrating gaze has learned for this iPad?",
+                    isPresented: $confirmReset,
+                    titleVisibility: .visible
+                ) {
+                    Button("Reset", role: .destructive) {
+                        NotificationCenter.default.post(name: SelfCalibrationMonitor.resetRequested, object: nil)
+                    }
+                    Button("Cancel", role: .cancel) {}
+                }
+            }
+        }
+        .padding()
+        .background(Color(UIColor.secondarySystemBackground))
+        .cornerRadius(12)
+    }
+}
+
+/// Developer-mode camera capture size and zoom. Turn on Debug Camera Preview
+/// to see the effect (frame size, face and iris pixels, frame rate, heat).
+private struct CameraQualityDeveloperPanel: View {
+    @ObservedObject var settings: AppSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "camera.aperture")
+                    .font(.title2)
+                    .foregroundColor(.red)
+                    .frame(width: 40)
+                Text("Camera Quality")
+                    .font(.headline)
+                    .foregroundColor(.primary)
+                Spacer()
+            }
+
+            Picker("Camera Quality", selection: $settings.cameraQuality) {
+                Text("Standard (480p)").tag("standard")
+                Text("High (720p)").tag("high")
+                Text("Maximum (1080p)").tag("maximum")
+            }
+            .pickerStyle(.segmented)
+
+            Picker("Camera Zoom", selection: $settings.cameraZoom) {
+                Text("1×").tag(1.0)
+                Text("1.5×").tag(1.5)
+                Text("2×").tag(2.0)
+            }
+            .pickerStyle(.segmented)
+
+            Text("Higher quality gives MediaPipe more detail around the eyes but uses more battery and may lower the frame rate on older iPads. Zoom narrows the view; Center Stage, when on, overrides it. If an iPad cannot do a setting it uses the next one down. Turn on Debug Camera Preview to see the live numbers.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        .padding()
+        .background(Color(UIColor.secondarySystemBackground))
+        .cornerRadius(12)
+        .onChange(of: settings.cameraQuality) { _, _ in
+            NotificationCenter.default.post(name: AppSettings.cameraQualityChanged, object: nil)
+        }
+        .onChange(of: settings.cameraZoom) { _, _ in
+            NotificationCenter.default.post(name: AppSettings.cameraQualityChanged, object: nil)
+        }
+    }
 }

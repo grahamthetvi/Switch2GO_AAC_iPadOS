@@ -178,4 +178,108 @@ final class DwellSelectionManagerTests: XCTestCase {
         }
         wait(for: [expectation], timeout: 1.0)
     }
+
+    // MARK: - Button snapping
+
+    func testWithoutSnappingAPointFarOutsideATileDoesNotHover() {
+        manager.registerButton(id: "tile", frame: CGRect(x: 100, y: 100, width: 200, height: 200))
+        manager.updateGazePosition(CGPoint(x: 340, y: 200)) // 40pt right of the tile
+        XCTAssertNil(manager.hoveredButtonId)
+        XCTAssertNil(manager.snapTarget)
+    }
+
+    func testSnappingCapturesANearbyPointAndDrawsThePointerAtTheCentre() {
+        manager.snappingEnabled = true
+        manager.snapDistance = 60
+        manager.registerButton(id: "tile", frame: CGRect(x: 100, y: 100, width: 200, height: 200))
+
+        manager.updateGazePosition(CGPoint(x: 340, y: 200)) // 40pt right of the tile
+        XCTAssertEqual(manager.hoveredButtonId, "tile")
+        XCTAssertEqual(manager.snapTarget, CGPoint(x: 200, y: 200))
+    }
+
+    func testSnappingIgnoresPointsBeyondTheSnapDistance() {
+        manager.snappingEnabled = true
+        manager.snapDistance = 30
+        manager.registerButton(id: "tile", frame: CGRect(x: 100, y: 100, width: 200, height: 200))
+
+        manager.updateGazePosition(CGPoint(x: 345, y: 200)) // 45pt away
+        XCTAssertNil(manager.hoveredButtonId)
+        XCTAssertNil(manager.snapTarget)
+    }
+
+    /// A big tile's centre can be far away even when its edge is close.
+    func testSnappingPicksTheNearestEdgeNotTheNearestCentre() {
+        manager.snappingEnabled = true
+        manager.snapDistance = 60
+        manager.registerButton(id: "big", frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        manager.registerButton(id: "small", frame: CGRect(x: 440, y: 0, width: 60, height: 60))
+
+        // 15pt from the big tile's edge, 47pt from the small tile's edge,
+        // but much closer to the small tile's centre.
+        manager.updateGazePosition(CGPoint(x: 415, y: 100))
+        XCTAssertEqual(manager.hoveredButtonId, "big")
+    }
+
+    func testSnapTargetFollowsLayoutChangesAndClearsWhenTurnedOff() {
+        manager.snappingEnabled = true
+        manager.registerButton(id: "tile", frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        manager.updateGazePosition(CGPoint(x: 50, y: 50))
+        XCTAssertEqual(manager.snapTarget, CGPoint(x: 50, y: 50))
+
+        manager.registerButton(id: "tile", frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+        XCTAssertEqual(manager.snapTarget, CGPoint(x: 100, y: 50))
+
+        manager.snappingEnabled = false
+        XCTAssertNil(manager.snapTarget)
+        XCTAssertEqual(manager.hoveredButtonId, "tile") // hover itself is unchanged
+    }
+
+    func testSnapTargetClearsWhenHoverEnds() {
+        manager.snappingEnabled = true
+        manager.registerButton(id: "tile", frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        manager.updateGazePosition(CGPoint(x: 50, y: 50))
+        XCTAssertNotNil(manager.snapTarget)
+
+        manager.cancelDwellForTrackingLoss()
+        XCTAssertNil(manager.snapTarget)
+    }
+
+    func testSnappingStillReleasesAOneShotDwellAtTheScreenMargin() {
+        let savedDwell = AppSettings.shared.dwellTime
+        let savedRepeat = AppSettings.shared.enableRepeatDwell
+        defer {
+            AppSettings.shared.dwellTime = savedDwell
+            AppSettings.shared.enableRepeatDwell = savedRepeat
+            manager.reset()
+        }
+        AppSettings.shared.dwellTime = 0.12
+        AppSettings.shared.enableRepeatDwell = false
+        manager.snappingEnabled = true
+        manager.snapDistance = 60
+
+        manager.registerButton(id: "phrase_single", frame: CGRect(x: 12, y: 12, width: 1000, height: 744))
+        manager.updateGazePosition(CGPoint(x: 500, y: 380))
+
+        let expectation = XCTestExpectation(description: "margin glance releases a snapped hover")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            XCTAssertEqual(self.manager.activationToken, 1)
+            self.manager.updateGazePosition(CGPoint(x: 4, y: 380))
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            // The wide snap distance must not pull the released tile back.
+            self.manager.updateGazePosition(CGPoint(x: 4, y: 380))
+            XCTAssertNil(self.manager.hoveredButtonId)
+            XCTAssertNil(self.manager.snapTarget)
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 1.0)
+    }
+
+    func testDistanceToRect() {
+        let rect = CGRect(x: 0, y: 0, width: 100, height: 100)
+        XCTAssertEqual(DwellSelectionManager.distance(from: CGPoint(x: 50, y: 50), to: rect), 0)
+        XCTAssertEqual(DwellSelectionManager.distance(from: CGPoint(x: 130, y: 50), to: rect), 30)
+        XCTAssertEqual(DwellSelectionManager.distance(from: CGPoint(x: 103, y: 104), to: rect), 5, accuracy: 0.0001)
+    }
 }

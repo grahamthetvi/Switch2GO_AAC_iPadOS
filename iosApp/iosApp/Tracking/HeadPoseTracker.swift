@@ -6,7 +6,7 @@ import MediaPipeTasksVision
 /// Improvements over simple nose-tip mapping:
 /// 1. Uses head pose estimation (yaw/pitch/roll) instead of raw landmark position
 /// 2. Camera-offset calibration for off-center cameras (iPad left-side camera)
-/// 3. Kalman filter smoothing (standard and adaptive modes)
+/// 3. Kalman or One Euro filter smoothing
 /// 4. Blink detection for double-blink recenter
 /// 5. Out-of-bounds detection
 /// 6. Drift correction via auto-recenter
@@ -47,6 +47,7 @@ class HeadPoseTracker {
 
     private var kalmanX = SimpleKalmanFilter1D()
     private var kalmanY = SimpleKalmanFilter1D()
+    private var oneEuro = CursorOneEuroFilter()
     private var oldSmoothedX: Float?
     private var oldSmoothedY: Float?
     private var lastSmoothTime: TimeInterval?
@@ -309,6 +310,7 @@ class HeadPoseTracker {
     func reset() {
         kalmanX.reset()
         kalmanY.reset()
+        oneEuro.reset()
         oldSmoothedX = nil
         oldSmoothedY = nil
         lastSmoothTime = nil
@@ -351,6 +353,15 @@ class HeadPoseTracker {
             let fy = kalmanY.updateAdaptive(measurement: y, dt: dt)
             return applyLerp(x: fx, y: fy, alpha: min(lerpFactor * 1.5, 1.0))
 
+        case CursorOneEuroFilter.settingValue:
+            let p = CursorOneEuroFilter.parameters(forSensitivity: AppSettings.shared.sensitivity)
+            oneEuro.minCutoffHz = p.minCutoffHz
+            oneEuro.beta = p.beta
+            let (fx, fy) = oneEuro.update(x: x, y: y, dt: dt)
+            oldSmoothedX = fx
+            oldSmoothedY = fy
+            return (fx, fy)
+
         default:
             let fx = kalmanX.updateAdaptive(measurement: x, dt: dt)
             let fy = kalmanY.updateAdaptive(measurement: y, dt: dt)
@@ -377,6 +388,76 @@ class HeadPoseTracker {
 
     private func clamp(_ value: Float, _ lo: Float, _ hi: Float) -> Float {
         return Swift.min(Swift.max(value, lo), hi)
+    }
+}
+
+// MARK: - One Euro Filter
+
+/// One Euro filter for a 2D cursor (Casiez, Roussel and Vogel, CHI 2012).
+/// A low-pass filter whose cutoff rises with speed: steady while the user holds
+/// still, quick to follow a deliberate jump. Swift twin of the shared Kotlin
+/// `OneEuroFilter2D`, used by head tracking (eye gaze uses the Kotlin one).
+struct CursorOneEuroFilter {
+    /// Stored value of `AppSettings.smoothingMode` for this filter.
+    static let settingValue = "oneEuro"
+
+    var minCutoffHz: Float = 1.0
+    var beta: Float = 0.5
+    var derivativeCutoffHz: Float = 1.0
+
+    /// A gap longer than this (camera paused) restarts the filter.
+    static let maxDt: Float = 0.5
+
+    private var hasState = false
+    private var x: Float = 0
+    private var y: Float = 0
+    private var dx: Float = 0
+    private var dy: Float = 0
+
+    /// Filter strength for the Low / Medium / High sensitivity setting.
+    /// Low = steadiest; High = most responsive.
+    static func parameters(forSensitivity sensitivity: Int) -> (minCutoffHz: Float, beta: Float) {
+        switch sensitivity {
+        case 0: return (0.6, 0.3)
+        case 2: return (1.6, 0.9)
+        default: return (1.0, 0.5)
+        }
+    }
+
+    static func alpha(dt: Float, cutoffHz: Float) -> Float {
+        let tau = 1 / (2 * Float.pi * cutoffHz)
+        return 1 / (1 + tau / dt)
+    }
+
+    mutating func update(x rawX: Float, y rawY: Float, dt rawDt: Float) -> (Float, Float) {
+        let dt = (rawDt > 0 && rawDt.isFinite) ? rawDt : 1.0 / 30.0
+        guard hasState, dt <= Self.maxDt else {
+            hasState = true
+            x = rawX
+            y = rawY
+            dx = 0
+            dy = 0
+            return (x, y)
+        }
+
+        let aD = Self.alpha(dt: dt, cutoffHz: derivativeCutoffHz)
+        dx += aD * ((rawX - x) / dt - dx)
+        dy += aD * ((rawY - y) / dt - dy)
+        let speed = (dx * dx + dy * dy).squareRoot()
+
+        let cutoff = max(minCutoffHz, 0.01) + abs(beta) * speed
+        let a = Self.alpha(dt: dt, cutoffHz: cutoff)
+        x += a * (rawX - x)
+        y += a * (rawY - y)
+        return (x, y)
+    }
+
+    mutating func reset() {
+        hasState = false
+        x = 0
+        y = 0
+        dx = 0
+        dy = 0
     }
 }
 

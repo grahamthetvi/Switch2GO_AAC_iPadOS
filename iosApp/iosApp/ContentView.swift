@@ -53,8 +53,9 @@ struct ContentView: View {
                 && gazeManager.isCursorVisible && appState.isTrackingEnabled
                 && mediaCoordinator.phase != .playing
                 && gameCoordinator.phase != .playing {
+                // With button snapping on, draw the pointer on the hovered button.
                 GazePointerView(
-                    position: gazeManager.gazePosition,
+                    position: gazeManager.dwellManager.snapTarget ?? gazeManager.gazePosition,
                     dwellProgress: gazeManager.dwellManager.dwellProgress,
                     isDwelling: gazeManager.dwellManager.hoveredButtonId != nil
                 )
@@ -133,6 +134,9 @@ struct ContentView: View {
                                 .padding(.vertical, 2)
                                 .background(Color.black.opacity(0.7))
                                 .cornerRadius(4)
+
+                            // Live frame rates, MediaPipe time, face/iris pixels; copyable.
+                            DebugTrackingStatsView()
                         }
                         .padding()
                         Spacer()

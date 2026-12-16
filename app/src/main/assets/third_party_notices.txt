@@ -29,6 +29,11 @@ Bundled task model files (examples):
   - face_landmarker.task (Android, iOS, web)
   - pose_landmarker_lite.task, gesture_recognizer.task (web)
 
+Bundled data derived from MediaPipe:
+  - 26 vertices of the canonical 3D face model
+    (mediapipe/modules/face_geometry/data/canonical_face_model.obj),
+    used for head pose estimation in the shared Kotlin module.
+
 You may obtain a copy of the Apache License 2.0 in Section 4 below.
 
 ================================================================================
