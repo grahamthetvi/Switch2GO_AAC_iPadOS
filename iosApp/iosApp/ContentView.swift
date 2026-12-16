@@ -134,6 +134,9 @@ struct ContentView: View {
                                 .padding(.vertical, 2)
                                 .background(Color.black.opacity(0.7))
                                 .cornerRadius(4)
+
+                            // Live frame rates, MediaPipe time, face/iris pixels; copyable.
+                            DebugTrackingStatsView()
                         }
                         .padding()
                         Spacer()

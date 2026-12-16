@@ -157,6 +157,7 @@ class GazeTrackingManager: ObservableObject {
 
     // Lightweight diagnostics (enabled via debug setting)
     private var diagnosticsTimer: Timer?
+    private var diagnosticsStartPending = false
     private var diagnosticsStartTime: TimeInterval = 0
     private var diagnosticsInputFrameCount: Int = 0
     private var diagnosticsProcessedFrameCount: Int = 0
@@ -185,6 +186,9 @@ class GazeTrackingManager: ObservableObject {
         setupBodyGestureCallbacks()
         setupSwitchControl()
         setupSelfCalibration()
+        TrackingStats.shared.cameraInfoProvider = { [weak self] in
+            self?.cameraManager.captureInfoText ?? ""
+        }
         // Only spin up Core Bluetooth if this iPad already paired ESP32 output.
         // Creating CBCentralManager always prompts for Bluetooth permission.
         if AppSettings.shared.switchOutputPeripheralUUID != nil {
@@ -870,12 +874,29 @@ class GazeTrackingManager: ObservableObject {
 
     private func handleFrame(_ sampleBuffer: CMSampleBuffer) {
         // Allow runtime toggling of diagnostics without restarting tracking.
+        // Frames arrive on the camera queue, which has no run loop, so the
+        // report timer must be created (and stopped) on main or it never fires.
         if AppSettings.shared.enableTrackingDiagnostics {
-            if diagnosticsTimer == nil {
-                configureDiagnosticsIfNeeded()
+            if diagnosticsTimer == nil && !diagnosticsStartPending {
+                diagnosticsStartPending = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.diagnosticsStartPending = false
+                    if self.diagnosticsTimer == nil { self.configureDiagnosticsIfNeeded() }
+                }
             }
         } else if diagnosticsTimer != nil {
-            stopDiagnostics()
+            DispatchQueue.main.async { [weak self] in self?.stopDiagnostics() }
+        }
+
+        // Live stats for the Debug Camera Preview panel and the Debug Log.
+        let stats = TrackingStats.shared
+        stats.setRecording(AppSettings.shared.showDebugCameraPreview || AppSettings.shared.enableTrackingDiagnostics)
+        if stats.isRecording, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
+            stats.recordCameraFrame(
+                width: CVPixelBufferGetWidth(pixelBuffer),
+                height: CVPixelBufferGetHeight(pixelBuffer)
+            )
         }
 
         // Frame rate throttling to reduce jitter
@@ -914,6 +935,7 @@ class GazeTrackingManager: ObservableObject {
             return
         }
         lastFrameProcessedTime = now
+        stats.recordProcessedFrame()
         if AppSettings.shared.enableTrackingDiagnostics {
             diagnosticsProcessedFrameCount += 1
         }
@@ -1069,6 +1091,7 @@ class GazeTrackingManager: ObservableObject {
         guard epoch == trackingEpoch else { return }
 
         updateSelfCalibrationGeometry()
+        TrackingStats.shared.recordGazeResult()
 
         gazeResultLogCount += 1
         if gazeResultLogCount <= 5 {

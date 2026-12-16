@@ -21,6 +21,8 @@ class AppSettings: ObservableObject {
         static let buttonSnapDistance = "buttonSnapDistance"
         static let selfCalibratingGaze = "selfCalibratingGaze"
         static let childFaceSize = "childFaceSize"
+        static let cameraQuality = "cameraQuality"
+        static let cameraZoom = "cameraZoom"
         static let eyeSelection = "eyeSelection"
         static let gazeAmplification = "gazeAmplification"
         static let enableOutOfBoundsHiding = "enableOutOfBoundsHiding"
@@ -189,6 +191,24 @@ class AppSettings: ObservableObject {
             defaults.set(childFaceSize, forKey: Keys.childFaceSize)
         }
     }
+
+    /// Developer mode: camera capture size. "standard" (480p, the default),
+    /// "high" (720p) or "maximum" (1080p). Falls back to what the iPad supports.
+    @Published var cameraQuality: String {
+        didSet {
+            defaults.set(cameraQuality, forKey: Keys.cameraQuality)
+        }
+    }
+
+    /// Developer mode: fixed camera zoom (1.0, 1.5 or 2.0). Center Stage, when on, overrides it.
+    @Published var cameraZoom: Double {
+        didSet {
+            defaults.set(cameraZoom, forKey: Keys.cameraZoom)
+        }
+    }
+
+    /// Posted when `cameraQuality` or `cameraZoom` changes from Settings.
+    static let cameraQualityChanged = Notification.Name("CameraQualityChanged")
 
     /// Choices for `buttonSnapDistance`.
     static let buttonSnapDistanceRange = 20.0...120.0
@@ -477,6 +497,8 @@ class AppSettings: ObservableObject {
         self.buttonSnapDistance = defaults.object(forKey: Keys.buttonSnapDistance) as? Double ?? 60.0
         self.selfCalibratingGaze = defaults.object(forKey: Keys.selfCalibratingGaze) as? Bool ?? false
         self.childFaceSize = defaults.object(forKey: Keys.childFaceSize) as? Bool ?? false
+        self.cameraQuality = defaults.string(forKey: Keys.cameraQuality) ?? "standard"
+        self.cameraZoom = defaults.object(forKey: Keys.cameraZoom) as? Double ?? 1.0
         self.eyeSelection = defaults.string(forKey: Keys.eyeSelection) ?? "both"
         self.gazeAmplification = defaults.object(forKey: Keys.gazeAmplification) as? Double ?? 1.0
         self.enableOutOfBoundsHiding = defaults.object(forKey: Keys.enableOutOfBoundsHiding) as? Bool ?? true
@@ -540,6 +562,8 @@ class AppSettings: ObservableObject {
         buttonSnapDistance = 60.0
         selfCalibratingGaze = false
         childFaceSize = false
+        cameraQuality = "standard"
+        cameraZoom = 1.0
         eyeSelection = "both"
         gazeAmplification = 1.0
         enableOutOfBoundsHiding = true

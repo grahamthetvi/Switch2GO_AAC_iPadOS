@@ -71,6 +71,14 @@ class CameraManager: NSObject, ObservableObject {
         }
 
         NotificationCenter.default.addObserver(
+            forName: AppSettings.cameraQualityChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.applyCaptureQuality()
+        }
+
+        NotificationCenter.default.addObserver(
             self,
             selector: #selector(sessionWasInterrupted(_:)),
             name: AVCaptureSession.wasInterruptedNotification,
@@ -269,6 +277,9 @@ class CameraManager: NSObject, ObservableObject {
             captureSession.addOutput(videoOutput)
         }
 
+        // Developer-mode capture size (default stays 480p).
+        configureSessionPreset()
+
         // Set up rotation coordinator for iOS 17+
         let coordinator = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: nil)
         self.rotationCoordinator = coordinator
@@ -304,6 +315,7 @@ class CameraManager: NSObject, ObservableObject {
         }
 
         captureSession.commitConfiguration()
+        applyZoom()
     }
 
     /// Whether the device is currently in the tracking-supported orientation
@@ -327,6 +339,70 @@ class CameraManager: NSObject, ObservableObject {
 
         // Explicitly disable tracking in portrait upside-down.
         return orientation != .portraitUpsideDown
+    }
+
+    // MARK: - Capture quality (developer mode)
+
+    /// Presets from the requested size down to 480p; the first the iPad supports wins.
+    private static func presets(for quality: String) -> [AVCaptureSession.Preset] {
+        switch quality {
+        case "maximum": return [.hd1920x1080, .hd1280x720, .medium]
+        case "high": return [.hd1280x720, .medium]
+        default: return [.medium]
+        }
+    }
+
+    /// Call inside begin/commitConfiguration, after the camera input is added.
+    private func configureSessionPreset() {
+        let quality = AppSettings.shared.cameraQuality
+        for preset in Self.presets(for: quality) where captureSession.canSetSessionPreset(preset) {
+            if captureSession.sessionPreset != preset {
+                captureSession.sessionPreset = preset
+            }
+            DebugLog.info("Camera preset: \(preset.rawValue) (requested \(quality))", tag: "Camera")
+            return
+        }
+    }
+
+    /// Fixed zoom, clamped to what the active format allows.
+    private func applyZoom() {
+        guard let device = cameraDevice else { return }
+        // Center Stage drives the framing itself; leave zoom alone while it is active.
+        if device.isCenterStageActive {
+            DebugLog.info("Camera zoom skipped: Center Stage is active", tag: "Camera")
+            return
+        }
+        let requested = CGFloat(max(1.0, AppSettings.shared.cameraZoom))
+        let zoom = min(requested, device.activeFormat.videoMaxZoomFactor)
+        guard device.videoZoomFactor != zoom else { return }
+        do {
+            try device.lockForConfiguration()
+            device.videoZoomFactor = zoom
+            device.unlockForConfiguration()
+            DebugLog.info("Camera zoom: \(zoom)×", tag: "Camera")
+        } catch {
+            DebugLog.warn("Camera zoom failed: \(error)", tag: "Camera")
+        }
+    }
+
+    /// Re-apply capture size and zoom from settings (works while running).
+    func applyCaptureQuality() {
+        sessionQueue.async { [weak self] in
+            guard let self, !self.captureSession.inputs.isEmpty else { return }
+            self.captureSession.beginConfiguration()
+            self.configureSessionPreset()
+            self.captureSession.commitConfiguration()
+            self.applyZoom()
+        }
+    }
+
+    /// Short description for the live stats panel.
+    var captureInfoText: String {
+        guard let device = cameraDevice else { return "Camera not set up" }
+        let quality = AppSettings.shared.cameraQuality
+        let centerStage = device.isCenterStageActive ? "on" : "off"
+        return "Quality \(quality), zoom \(String(format: "%.1f", device.videoZoomFactor))×, "
+            + "FOV \(Int(device.activeFormat.videoFieldOfView))°, Center Stage \(centerStage)"
     }
 
     /// Horizontal field of view (degrees, sensor long side) and zoom of the

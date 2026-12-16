@@ -89,12 +89,19 @@ measured from new head positions: **4.7 cm before, about 1.0 cm after.**
    pointer will be badly off in landscape on those models.
 3. **Check the debug log line `Self-cal geometry: focal …`** on each model and
    orientation: the camera position should be the edge where the camera is.
-4. **Center Stage and resolution (9th–11th gen).** These iPads have a 122°
-   ultra-wide front camera. With Center Stage off, a face at 50 cm is only
-   about 40–60 px wide in the 480p frame, which makes iris landmarks noisy
-   (the simulation shows several degrees of noise already). If tracking is
-   poor, try in order: a fixed camera zoom (keeps the geometry known), then a
-   720p capture preset for this mode only. Watch CPU on the 7th gen (A10).
+4. **Camera resolution and zoom (all models).** MediaPipe already crops
+   around the face before finding the iris, but it can only crop from the
+   frame we give it. At today's 480p, a face 50 cm from a 9th–11th gen
+   ultra-wide (122°) camera is only about 35 px wide and the iris about 3 px.
+   Developer mode now has **Camera Quality** (Standard 480p / High 720p /
+   Maximum 1080p) and **Camera Zoom** (1× / 1.5× / 2×), and **Debug Camera
+   Preview** shows live numbers with a Copy button: camera fps, frames
+   processed, MediaPipe results per second, face found %, MediaPipe time,
+   face and iris width in pixels, zoom, Center Stage and heat. A line is also
+   written to the Debug Log every 10 s ("Copy All" gives a history).
+   For each model, record these numbers at each setting with a person at a
+   normal distance, then choose per-model defaults. Targets: iris ≥ 10 px,
+   MediaPipe results ≥ 15/s, heat "normal" or "warm" after 20 minutes.
 
 ### 4.2 Field testing (staff first, then students)
 
