@@ -21,6 +21,9 @@ import kotlin.math.sqrt
  *
  * @property rotation 3×3 row-major rotation from the canonical model to the
  *   observed face (in the fit's working space; see [isMirrored]).
+ * @property translation Where the model's origin lands, in the fit's working
+ *   space (pixels): x = ±image x (negated when mirrored), y = −image y,
+ *   z = −MediaPipe z × frame width.
  * @property scale Observed pixels per model centimetre.
  * @property fitErrorCm Root-mean-square distance between the fitted model and
  *   the landmarks, in centimetres. Small (well under 1 cm) for a good fit.
@@ -32,6 +35,7 @@ data class FaceFitHeadPose(
     val pitch: Float,
     val roll: Float,
     val rotation: FloatArray,
+    val translation: FloatArray,
     val scale: Float,
     val fitErrorCm: Float,
     val isMirrored: Boolean
@@ -40,7 +44,8 @@ data class FaceFitHeadPose(
         if (this === other) return true
         if (other !is FaceFitHeadPose) return false
         return yaw == other.yaw && pitch == other.pitch && roll == other.roll &&
-            rotation.contentEquals(other.rotation) && scale == other.scale &&
+            rotation.contentEquals(other.rotation) && translation.contentEquals(other.translation) &&
+            scale == other.scale &&
             fitErrorCm == other.fitErrorCm && isMirrored == other.isMirrored
     }
 
@@ -49,6 +54,7 @@ data class FaceFitHeadPose(
         result = 31 * result + pitch.hashCode()
         result = 31 * result + roll.hashCode()
         result = 31 * result + rotation.contentHashCode()
+        result = 31 * result + translation.contentHashCode()
         result = 31 * result + scale.hashCode()
         result = 31 * result + fitErrorCm.hashCode()
         result = 31 * result + isMirrored.hashCode()
@@ -195,14 +201,40 @@ class FaceFitHeadPoseSolver(var maxFitErrorCm: Float = DEFAULT_MAX_FIT_ERROR_CM)
         val pitch = atan2(-fy, sqrt(fx * fx + fz * fz)).toFloat() * RAD_TO_DEG
         val roll = atan2(-sy, sqrt(sx * sx + sz * sz)).toFloat() * RAD_TO_DEG
 
+        // Model origin in working space: t = centroid − scale · R · model centroid.
+        val tx = cx - scale * (r[0] * mx + r[1] * my + r[2] * mz)
+        val ty = cy - scale * (r[3] * mx + r[4] * my + r[5] * mz)
+        val tz = cz - scale * (r[6] * mx + r[7] * my + r[8] * mz)
+
         return FaceFitHeadPose(
             yaw = yaw,
             pitch = pitch,
             roll = roll,
             rotation = FloatArray(9) { r[it].toFloat() },
+            translation = floatArrayOf(tx.toFloat(), ty.toFloat(), tz.toFloat()),
             scale = scale.toFloat(),
             fitErrorCm = fitErrorCm,
             isMirrored = mirrored
+        )
+    }
+
+    /**
+     * A landmark expressed in the head's own frame (canonical-model centimetres:
+     * x toward the subject's left, y up, z out of the face). Head rotation and
+     * distance are removed, which is what makes eye angles head-independent.
+     */
+    fun toHeadFrame(pose: FaceFitHeadPose, point: LandmarkPoint, frameWidth: Float, frameHeight: Float): DoubleArray {
+        val r = pose.rotation
+        val t = pose.translation
+        val px = (if (pose.isMirrored) -point.x else point.x) * frameWidth - t[0]
+        val py = -point.y * frameHeight - t[1]
+        val pz = -point.z * frameWidth - t[2]
+        val s = pose.scale.toDouble()
+        // Rᵀ · (p − t) / s
+        return doubleArrayOf(
+            (r[0] * px + r[3] * py + r[6] * pz) / s,
+            (r[1] * px + r[4] * py + r[7] * pz) / s,
+            (r[2] * px + r[5] * py + r[8] * pz) / s
         )
     }
 

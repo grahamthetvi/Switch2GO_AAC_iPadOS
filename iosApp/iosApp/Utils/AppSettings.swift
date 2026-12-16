@@ -19,6 +19,8 @@ class AppSettings: ObservableObject {
         static let headPoseMethod = "headPoseMethod"
         static let buttonSnapping = "buttonSnapping"
         static let buttonSnapDistance = "buttonSnapDistance"
+        static let selfCalibratingGaze = "selfCalibratingGaze"
+        static let childFaceSize = "childFaceSize"
         static let eyeSelection = "eyeSelection"
         static let gazeAmplification = "gazeAmplification"
         static let enableOutOfBoundsHiding = "enableOutOfBoundsHiding"
@@ -170,6 +172,21 @@ class AppSettings: ObservableObject {
     @Published var buttonSnapDistance: Double {
         didSet {
             defaults.set(buttonSnapDistance, forKey: Keys.buttonSnapDistance)
+        }
+    }
+
+    /// Beta (developer mode): eye gaze from a 3D head + eye model that learns
+    /// from the student's own dwell selections instead of a calibration screen.
+    @Published var selfCalibratingGaze: Bool {
+        didSet {
+            defaults.set(selfCalibratingGaze, forKey: Keys.selfCalibratingGaze)
+        }
+    }
+
+    /// Child-sized face for self-calibrating gaze distance estimates.
+    @Published var childFaceSize: Bool {
+        didSet {
+            defaults.set(childFaceSize, forKey: Keys.childFaceSize)
         }
     }
 
@@ -458,6 +475,8 @@ class AppSettings: ObservableObject {
         self.headPoseMethod = defaults.string(forKey: Keys.headPoseMethod) ?? "classic"
         self.buttonSnapping = defaults.object(forKey: Keys.buttonSnapping) as? Bool ?? false
         self.buttonSnapDistance = defaults.object(forKey: Keys.buttonSnapDistance) as? Double ?? 60.0
+        self.selfCalibratingGaze = defaults.object(forKey: Keys.selfCalibratingGaze) as? Bool ?? false
+        self.childFaceSize = defaults.object(forKey: Keys.childFaceSize) as? Bool ?? false
         self.eyeSelection = defaults.string(forKey: Keys.eyeSelection) ?? "both"
         self.gazeAmplification = defaults.object(forKey: Keys.gazeAmplification) as? Double ?? 1.0
         self.enableOutOfBoundsHiding = defaults.object(forKey: Keys.enableOutOfBoundsHiding) as? Bool ?? true
@@ -519,6 +538,8 @@ class AppSettings: ObservableObject {
         headPoseMethod = "classic"
         buttonSnapping = false
         buttonSnapDistance = 60.0
+        selfCalibratingGaze = false
+        childFaceSize = false
         eyeSelection = "both"
         gazeAmplification = 1.0
         enableOutOfBoundsHiding = true
@@ -579,6 +600,8 @@ class AppSettings: ObservableObject {
             Keys.headPoseMethod: .string(headPoseMethod),
             Keys.buttonSnapping: .bool(buttonSnapping),
             Keys.buttonSnapDistance: .double(buttonSnapDistance),
+            Keys.selfCalibratingGaze: .bool(selfCalibratingGaze),
+            Keys.childFaceSize: .bool(childFaceSize),
             Keys.eyeSelection: .string(eyeSelection),
             Keys.gazeAmplification: .double(gazeAmplification),
             Keys.enableOutOfBoundsHiding: .bool(enableOutOfBoundsHiding),
@@ -632,6 +655,8 @@ class AppSettings: ObservableObject {
         if let v = snapshot[Keys.smoothingMode]?.stringValue { smoothingMode = v }
         if let v = snapshot[Keys.headPoseMethod]?.stringValue { headPoseMethod = v }
         if let v = snapshot[Keys.buttonSnapping]?.boolValue { buttonSnapping = v }
+        if let v = snapshot[Keys.selfCalibratingGaze]?.boolValue { selfCalibratingGaze = v }
+        if let v = snapshot[Keys.childFaceSize]?.boolValue { childFaceSize = v }
         if let v = snapshot[Keys.buttonSnapDistance]?.doubleValue {
             buttonSnapDistance = min(max(v, Self.buttonSnapDistanceRange.lowerBound), Self.buttonSnapDistanceRange.upperBound)
         }

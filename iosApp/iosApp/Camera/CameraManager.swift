@@ -51,6 +51,8 @@ class CameraManager: NSObject, ObservableObject {
     }
 
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    /// The front camera in use, once configured.
+    private(set) var cameraDevice: AVCaptureDevice?
     private var rotationObservation: NSKeyValueObservation?
 
     override init() {
@@ -230,6 +232,8 @@ class CameraManager: NSObject, ObservableObject {
             return
         }
 
+        cameraDevice = camera
+
         do {
             // Configure camera for optimal face tracking
             try camera.lockForConfiguration()
@@ -323,6 +327,25 @@ class CameraManager: NSObject, ObservableObject {
 
         // Explicitly disable tracking in portrait upside-down.
         return orientation != .portraitUpsideDown
+    }
+
+    /// Horizontal field of view (degrees, sensor long side) and zoom of the
+    /// active camera format, for the self-calibrating gaze model.
+    var fieldOfViewAndZoom: (fieldOfView: Float, zoom: Float)? {
+        guard let device = cameraDevice else { return nil }
+        return (device.activeFormat.videoFieldOfView, Float(device.videoZoomFactor))
+    }
+
+    /// Center Stage (iPad 9th gen and later) pans and zooms on its own, which
+    /// changes the camera's geometry from frame to frame. The geometric gaze
+    /// model needs it off; otherwise leave it to the user.
+    func setCenterStageAllowed(_ allowed: Bool) {
+        if allowed {
+            AVCaptureDevice.centerStageControlMode = .user
+        } else {
+            AVCaptureDevice.centerStageControlMode = .app
+            AVCaptureDevice.isCenterStageEnabled = false
+        }
     }
 
     /// Start camera capture. Requests permission on first use if still undetermined.

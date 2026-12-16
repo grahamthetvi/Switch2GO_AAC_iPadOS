@@ -179,6 +179,8 @@ struct MainSettingsView: View {
                         }
 
                         if showDebugLog {
+                            SelfCalibratingGazeDeveloperPanel(settings: settings)
+
                             NavigationLink(destination: DebugLogView()) {
                                 settingsRow(
                                     title: "Debug Log",
@@ -378,4 +380,56 @@ struct MainSettingsView: View {
 
 #Preview {
     MainSettingsView()
+}
+
+/// Developer-mode controls for self-calibrating eye gaze (beta).
+private struct SelfCalibratingGazeDeveloperPanel: View {
+    @ObservedObject var settings: AppSettings
+    @ObservedObject private var monitor = SelfCalibrationMonitor.shared
+    @State private var confirmReset = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle(isOn: $settings.selfCalibratingGaze) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Self-Calibrating Eye Gaze (Beta)")
+                        .font(.headline)
+                    Text("No calibration screen. Learns from the student's own dwell selections and from recenter. Eye gaze mode only. Turns Center Stage off while on.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if settings.selfCalibratingGaze {
+                Toggle(isOn: $settings.childFaceSize) {
+                    Text("Child-Sized Face")
+                        .font(.subheadline)
+                }
+
+                Text(monitor.statusText)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .accessibilityLabel(Text("Self-calibration status: \(monitor.statusText)"))
+
+                Button(role: .destructive) {
+                    confirmReset = true
+                } label: {
+                    Text("Reset What It Has Learned")
+                }
+                .confirmationDialog(
+                    "Forget everything self-calibrating gaze has learned for this iPad?",
+                    isPresented: $confirmReset,
+                    titleVisibility: .visible
+                ) {
+                    Button("Reset", role: .destructive) {
+                        NotificationCenter.default.post(name: SelfCalibrationMonitor.resetRequested, object: nil)
+                    }
+                    Button("Cancel", role: .cancel) {}
+                }
+            }
+        }
+        .padding()
+        .background(Color(UIColor.secondarySystemBackground))
+        .cornerRadius(12)
+    }
 }

@@ -45,6 +45,25 @@ enum class TrackingMethod {
 }
 
 /**
+ * What the self-calibrating gaze model has learned, for display and debugging.
+ *
+ * @param acceptedSamples Evidence samples used since the last reset.
+ * @param rejectedSamples Samples ignored because they disagreed with the model.
+ * @param residualDeg Typical disagreement between the model and the evidence (degrees).
+ * @param distanceCm Latest estimated distance from the camera to the face.
+ * @param summary Learned per-eye gains and biases, as text.
+ * @param lastSampleResult What happened to the most recent sample.
+ */
+data class SelfCalibrationStatus(
+    val acceptedSamples: Int = 0,
+    val rejectedSamples: Int = 0,
+    val residualDeg: Float = 0f,
+    val distanceCm: Float = 0f,
+    val summary: String = "",
+    val lastSampleResult: String = ""
+)
+
+/**
  * How the head's turn and tilt are estimated for head-pose compensation.
  */
 enum class HeadPoseMethod {

@@ -22,6 +22,10 @@ enum GazeCoordinateSpace {
 struct DwellActivation: Equatable {
     let token: UInt64
     let buttonId: String
+    /// True only for the first activation of a gaze dwell (not switches,
+    /// direct activation or repeats). Self-calibrating gaze uses these as
+    /// evidence of where the student was looking.
+    var viaGazeDwell: Bool = false
 }
 
 /// Manages dwell-based selection for gaze, switch, and scanning input.
@@ -150,6 +154,11 @@ class DwellSelectionManager: ObservableObject {
         if id == hoveredButtonId {
             refreshSnapTarget()
         }
+    }
+
+    /// A registered button's frame in `GazeCoordinateSpace`, if it is on screen.
+    func frame(forButton id: String) -> CGRect? {
+        buttonFrames[id]
     }
 
     /// Remove a button's registration (e.g., when view disappears).
@@ -433,7 +442,12 @@ class DwellSelectionManager: ObservableObject {
         guard let buttonId = hoveredButtonId, isButtonAllowed(buttonId) else { return false }
         guard now - lastActivationTime >= activationCooldown else { return false }
 
-        publishActivation(buttonId: buttonId, hapticStyle: .medium, now: now)
+        publishActivation(
+            buttonId: buttonId,
+            hapticStyle: .medium,
+            now: now,
+            viaGazeDwell: !hasActivatedCurrentDwell
+        )
         return true
     }
 
@@ -441,10 +455,11 @@ class DwellSelectionManager: ObservableObject {
     private func publishActivation(
         buttonId: String,
         hapticStyle: UIImpactFeedbackGenerator.FeedbackStyle?,
-        now: TimeInterval = CACurrentMediaTime()
+        now: TimeInterval = CACurrentMediaTime(),
+        viaGazeDwell: Bool = false
     ) {
         activationToken &+= 1
-        let activation = DwellActivation(token: activationToken, buttonId: buttonId)
+        let activation = DwellActivation(token: activationToken, buttonId: buttonId, viaGazeDwell: viaGazeDwell)
         DebugLog.debug("Dwell: activated \(buttonId) (token=\(activation.token))", tag: "Dwell")
         // Keep legacy fields for existing observers, then publish the atomic
         // snapshot last so `$lastActivation` subscribers always see a matching id.

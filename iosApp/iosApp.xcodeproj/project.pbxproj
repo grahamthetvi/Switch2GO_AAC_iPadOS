@@ -26,6 +26,7 @@
 		A1B2C3D4E5F60718293A4B5D /* SwitchControlSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5C /* SwitchControlSettingsView.swift */; };
 		A892BFC2ECF1CF4BC167023F /* EditCategoryDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 804F0705CE8195D9258CAABE /* EditCategoryDetailView.swift */; };
 		AA1000012F400AA100000001 /* HeadPoseTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1000002F400AA100000001 /* HeadPoseTracker.swift */; };
+		AA10009B2F400AA1000000A1 /* SelfCalibratingGaze.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA10009A2F400AA1000000A1 /* SelfCalibratingGaze.swift */; };
 		AA1000032F400AA100000002 /* DwellSelectionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1000022F400AA100000002 /* DwellSelectionManager.swift */; };
 		AA1000052F400AA100000003 /* SwitchControlManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1000042F400AA100000003 /* SwitchControlManager.swift */; };
 		AF0CCF10A90A6DDD79F8DB20 /* PhraseStyleEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41574EED91B5D3FEAC7209D5 /* PhraseStyleEditorView.swift */; };
@@ -161,6 +162,7 @@
 		A2F3C4CBAE9E310FC0D0AE8C /* EditCategoryPhrasesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = EditCategoryPhrasesView.swift; path = iosApp/Views/Settings/EditPhrases/EditCategoryPhrasesView.swift; sourceTree = "<group>"; };
 		A4AF0370E837280C6085EC30 /* BorderWidthPickerView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BorderWidthPickerView.swift; sourceTree = "<group>"; };
 		AA1000002F400AA100000001 /* HeadPoseTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeadPoseTracker.swift; sourceTree = "<group>"; };
+		AA10009A2F400AA1000000A1 /* SelfCalibratingGaze.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfCalibratingGaze.swift; sourceTree = "<group>"; };
 		AA1000022F400AA100000002 /* DwellSelectionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DwellSelectionManager.swift; sourceTree = "<group>"; };
 		AA1000042F400AA100000003 /* SwitchControlManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwitchControlManager.swift; sourceTree = "<group>"; };
 		AA4D64032C0CAC0236050700 /* DebugLogManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLogManager.swift; sourceTree = "<group>"; };
@@ -616,6 +618,7 @@
 			children = (
 				DCE330412F304AC900ED4C53 /* GazeTrackingManager.swift */,
 				AA1000002F400AA100000001 /* HeadPoseTracker.swift */,
+				AA10009A2F400AA1000000A1 /* SelfCalibratingGaze.swift */,
 				AA1000022F400AA100000002 /* DwellSelectionManager.swift */,
 				AA1000042F400AA100000003 /* SwitchControlManager.swift */,
 				SWOUT0012F700001000B97D1 /* ESP32SwitchOutputManager.swift */,
@@ -1507,6 +1510,7 @@
 				DCDD8AE62F318A25000B97D2 /* PhrasesView.swift in Sources */,
 				DCE330512F304AC900ED4C53 /* GazeTrackingManager.swift in Sources */,
 				AA1000012F400AA100000001 /* HeadPoseTracker.swift in Sources */,
+				AA10009B2F400AA1000000A1 /* SelfCalibratingGaze.swift in Sources */,
 				AA1000032F400AA100000002 /* DwellSelectionManager.swift in Sources */,
 				AA1000052F400AA100000003 /* SwitchControlManager.swift in Sources */,
 				SWOUT0022F700001000B97D1 /* ESP32SwitchOutputManager.swift in Sources */,

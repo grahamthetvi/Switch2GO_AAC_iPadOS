@@ -72,6 +72,16 @@ class GazeTrackingManager: ObservableObject {
     private let armRaiseDetector = ArmRaiseDetector()
     private let handGestureDetector = HandGestureDetector()
     private var cancellables = Set<AnyCancellable>()
+
+    // Self-calibrating gaze (beta, developer mode)
+    /// Camera-frame size in pixels, written on the camera queue (processingLock).
+    private var latestCameraFrameSize = CGSize.zero
+    /// True once camera + screen geometry has been handed to the tracker (main thread).
+    private var selfCalibrationGeometryReady = false
+    private var selfCalibrationGeometryKey: String?
+    private var centerStageAllowed: Bool?
+    private static let selfCalibrationStorageKey = "selfCalibratingGaze.v1"
+
     private var lastValidPosition: CGPoint?
     private var lastLandmarkTime: TimeInterval = 0
     private let storage: Storage
@@ -174,6 +184,7 @@ class GazeTrackingManager: ObservableObject {
         setupLandmarkSubscriptions()
         setupBodyGestureCallbacks()
         setupSwitchControl()
+        setupSelfCalibration()
         // Only spin up Core Bluetooth if this iPad already paired ESP32 output.
         // Creating CBCentralManager always prompts for Bluetooth permission.
         if AppSettings.shared.switchOutputPeripheralUUID != nil {
@@ -221,6 +232,12 @@ class GazeTrackingManager: ObservableObject {
         let settings = AppSettings.shared
         let mode = settings.selectionMode
         applySelectionModeBehavior(settings)
+        // Restores Center Stage when self-calibrating gaze is off or another mode is chosen.
+        if Thread.isMainThread {
+            updateSelfCalibrationGeometry()
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.updateSelfCalibrationGeometry() }
+        }
 
         guard initializeTrackingBackend(for: mode, settings: settings) else {
             trackingEpoch += 1
@@ -327,6 +344,7 @@ class GazeTrackingManager: ObservableObject {
                 storage: storage,
                 logger: logger
             )
+            gazeTracker?.loadSelfCalibration()
         } else {
             gazeTracker?.updateScreenDimensions(width: Int32(screenBounds.width), height: Int32(screenBounds.height))
             gazeTracker?.reset()
@@ -363,6 +381,116 @@ class GazeTrackingManager: ObservableObject {
         }
     }
     
+    // MARK: - Self-calibrating gaze (beta)
+
+    private func setupSelfCalibration() {
+        // Each completed gaze dwell is evidence of where the student looked.
+        dwellManager.$lastActivation
+            .compactMap { $0 }
+            .filter { $0.viaGazeDwell }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] activation in
+                self?.recordSelfCalibrationSample(for: activation)
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.addObserver(
+            forName: SelfCalibrationMonitor.resetRequested,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            if let gazeTracker = self.gazeTracker {
+                gazeTracker.resetSelfCalibration()
+            } else {
+                self.storage.saveString(key: Self.selfCalibrationStorageKey, value: "")
+            }
+            SelfCalibrationMonitor.shared.update("Reset. Learning starts again from the next selection.")
+            DebugLog.info("Self-calibration reset", tag: "SelfCal")
+        }
+    }
+
+    /// Use the later part of a completed dwell, when the eyes had settled on the button.
+    private func recordSelfCalibrationSample(for activation: DwellActivation) {
+        let settings = AppSettings.shared
+        guard settings.selfCalibratingGaze,
+              settings.selectionMode == "eyeGaze",
+              let gazeTracker, gazeTracker.selfCalibratingGaze,
+              let frame = dwellManager.frame(forButton: activation.buttonId) else { return }
+        let nowMs = Int64(CACurrentMediaTime() * 1000)
+        let dwellMs = Int64(max(0.3, settings.dwellTime) * 1000)
+        gazeTracker.addCalibrationSample(
+            targetX: Float(frame.midX),
+            targetY: Float(frame.midY),
+            windowStartMs: nowMs - dwellMs * 6 / 10,
+            windowEndMs: nowMs,
+            weight: 0.5,
+            force: false
+        )
+    }
+
+    /// Hand camera + screen geometry to the tracker when it changes. Main thread.
+    private func updateSelfCalibrationGeometry() {
+        let settings = AppSettings.shared
+        let wanted = settings.selfCalibratingGaze && settings.selectionMode == "eyeGaze"
+
+        if centerStageAllowed != !wanted {
+            cameraManager.setCenterStageAllowed(!wanted)
+            centerStageAllowed = !wanted
+        }
+        guard wanted, let gazeTracker else {
+            selfCalibrationGeometryReady = false
+            if !wanted { SelfCalibrationMonitor.shared.update("Off") }
+            return
+        }
+
+        processingLock.lock()
+        let frameSize = latestCameraFrameSize
+        processingLock.unlock()
+        let bounds = currentScreenBounds()
+        let orientation = currentInterfaceOrientation()
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+
+        guard let camera = cameraManager.fieldOfViewAndZoom,
+              let focal = IPadGazeGeometry.focalLengthPixels(
+                fieldOfViewDegrees: camera.fieldOfView,
+                zoomFactor: camera.zoom,
+                frameLongSide: Float(max(frameSize.width, frameSize.height))
+              ),
+              let screen = scene?.screen,
+              let geometry = IPadGazeGeometry.screenGeometry(
+                orientation: orientation,
+                boundsPoints: bounds.size,
+                screen: screen
+              ) else {
+            selfCalibrationGeometryReady = false
+            SelfCalibrationMonitor.shared.update(
+                "Unavailable on this screen (\(IPadGazeGeometry.modelIdentifier)). Needs a supported iPad, full screen. Using classic gaze."
+            )
+            return
+        }
+
+        let faceScale: Float = settings.childFaceSize ? 0.9 : 1.0
+        let key = "\(orientation.rawValue)|\(bounds.size.width)x\(bounds.size.height)|\(focal)|\(faceScale)"
+        if key != selfCalibrationGeometryKey {
+            gazeTracker.configureGeometry(focalLengthPx: focal, screen: geometry, faceScale: faceScale)
+            selfCalibrationGeometryKey = key
+            DebugLog.info(
+                "Self-cal geometry: focal \(Int(focal))px, screen \(geometry.widthCm)x\(geometry.heightCm)cm, camera (\(geometry.cameraXCm), \(geometry.cameraYCm))cm",
+                tag: "SelfCal"
+            )
+        }
+        selfCalibrationGeometryReady = true
+
+        let status = gazeTracker.selfCalibrationStatus
+        SelfCalibrationMonitor.shared.update(
+            "Learned from \(status.acceptedSamples) selections (\(status.rejectedSamples) ignored). "
+            + "Typical error \(String(format: "%.1f", status.residualDeg))°. "
+            + "Distance \(Int(status.distanceCm)) cm. "
+            + (status.lastSampleResult.isEmpty ? "" : "Last: \(status.lastSampleResult).")
+        )
+    }
+
     /// Button snapping applies to the pointer modes (eye gaze and head).
     /// Called from the camera queue, so the dwell manager is updated on main.
     private func applyButtonSnapping(_ settings: AppSettings, bodyMode: Bool) {
@@ -772,6 +900,13 @@ class GazeTrackingManager: ObservableObject {
         let settings = AppSettings.shared
         let frameInterval = Self.isBodyGestureMode(settings.selectionMode) ? minBodyFrameInterval : minFrameInterval
 
+        if settings.selfCalibratingGaze, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
+            let size = CGSize(width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer))
+            processingLock.lock()
+            latestCameraFrameSize = size
+            processingLock.unlock()
+        }
+
         guard now - lastFrameProcessedTime >= frameInterval else {
             if AppSettings.shared.enableTrackingDiagnostics {
                 diagnosticsThrottledFrameCount += 1
@@ -932,6 +1067,8 @@ class GazeTrackingManager: ObservableObject {
             return
         }
         guard epoch == trackingEpoch else { return }
+
+        updateSelfCalibrationGeometry()
 
         gazeResultLogCount += 1
         if gazeResultLogCount <= 5 {
@@ -1248,6 +1385,9 @@ class GazeTrackingManager: ObservableObject {
     }
 
     func resetGazeCalibration() {
+        if AppSettings.shared.selfCalibratingGaze {
+            gazeTracker?.resetSelfCalibration()
+        }
         gazeTracker?.getCalibration().resetCalibration()
         gazeTracker?.reset()
         // Users rely on this button to recenter the cursor. Clearing calibration
@@ -1264,6 +1404,21 @@ class GazeTrackingManager: ObservableObject {
         gazeTracker.setLerpFactor(factor: mapSensitivityToLerp(settings.sensitivity))
         let oneEuro = CursorOneEuroFilter.parameters(forSensitivity: settings.sensitivity)
         gazeTracker.setOneEuroParameters(minCutoffHz: oneEuro.minCutoffHz, beta: oneEuro.beta)
+
+        // Self-calibrating gaze runs only once its geometry is known (set on main).
+        let selfCalibrating = settings.selfCalibratingGaze
+            && settings.selectionMode == "eyeGaze"
+            && selfCalibrationGeometryReady
+        if gazeTracker.selfCalibratingGaze != selfCalibrating {
+            gazeTracker.selfCalibratingGaze = selfCalibrating
+            gazeTracker.reset()
+            // The two models' outputs differ; a recenter offset from one does not fit the other.
+            DispatchQueue.main.async { [weak self] in
+                self?.gazeOffsetX = 0
+                self?.gazeOffsetY = 0
+            }
+            DebugLog.info("Self-calibrating gaze \(selfCalibrating ? "on" : "off")", tag: "SelfCal")
+        }
     }
 
     /// Map the integer sensitivity setting (0/1/2) to a lerp factor (0-1).
@@ -1358,7 +1513,23 @@ class GazeTrackingManager: ObservableObject {
             return false
         }
 
-        if let rawX = lastRawGazeX, let rawY = lastRawGazeY {
+        let bounds = currentScreenBounds()
+
+        if let gazeTracker, gazeTracker.selfCalibratingGaze {
+            // Self-calibrating gaze: "I am looking at the centre" is strong
+            // evidence for the learner, so use it instead of a pointer offset.
+            gazeOffsetX = 0
+            gazeOffsetY = 0
+            let nowMs = Int64(now * 1000)
+            gazeTracker.addCalibrationSample(
+                targetX: Float(bounds.midX),
+                targetY: Float(bounds.midY),
+                windowStartMs: nowMs - 1200,
+                windowEndMs: nowMs,
+                weight: 2,
+                force: true
+            )
+        } else if let rawX = lastRawGazeX, let rawY = lastRawGazeY {
             gazeOffsetX = rawX
             gazeOffsetY = rawY
         } else {
@@ -1368,7 +1539,6 @@ class GazeTrackingManager: ObservableObject {
 
         gazeTracker?.reset()
 
-        let bounds = currentScreenBounds()
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
         if Thread.isMainThread {
             gazePosition = center
