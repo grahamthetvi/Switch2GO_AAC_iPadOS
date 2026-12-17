@@ -85,9 +85,12 @@ class DynamicGazeCalibration(
     var rejectedCount: Int = 0
         private set
 
-    /** Running RMS of accepted residuals before each update (deg). */
+    /** Running RMS of accepted, unforced residuals before each update (deg). */
     var residualRmsDeg: Double = 0.0
         private set
+
+    /** Unforced samples behind [residualRmsDeg]. */
+    private var residualSamples = 0
 
     /** Apply the correction to one eye's measured rotation. */
     fun correct(eye: Int, measured: EyeAngles): EyeAngles = EyeAngles(
@@ -140,8 +143,13 @@ class DynamicGazeCalibration(
 
         val decay = (1.0 - weight / memorySamples).coerceIn(0.5, 1.0)
         evidence = evidence * decay + weight
-        residualRmsDeg = if (acceptedCount == 0) residual
-        else sqrt(0.9 * residualRmsDeg * residualRmsDeg + 0.1 * residual * residual)
+        // A forced sample skipped the outlier check, so it may be a mistake;
+        // keep it out of the residual that sets the rejection threshold.
+        if (!force) {
+            residualRmsDeg = if (residualSamples == 0) residual
+            else sqrt(0.9 * residualRmsDeg * residualRmsDeg + 0.1 * residual * residual)
+            residualSamples++
+        }
         acceptedCount++
 
         for (eye in 0..1) {
@@ -163,6 +171,7 @@ class DynamicGazeCalibration(
         acceptedCount = 0
         rejectedCount = 0
         residualRmsDeg = 0.0
+        residualSamples = 0
     }
 
     /** Compact text form for [com.vocable.platform.Storage.saveString]. */
@@ -192,6 +201,7 @@ class DynamicGazeCalibration(
         residualRmsDeg = values[i++]
         acceptedCount = values[i++].toInt()
         rejectedCount = values[i].toInt()
+        residualSamples = if (residualRmsDeg > 0.0) acceptedCount else 0
         return true
     }
 }

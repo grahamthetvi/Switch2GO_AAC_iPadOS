@@ -60,6 +60,31 @@ class GazeTrackerHeadPoseTest {
         assertEquals(12f, fit!!.yaw, 0.2f)
     }
 
+    /**
+     * A frame or two of rejected fit must not switch to the classic estimate,
+     * which is on a different scale when the user sits close.
+     */
+    @Test
+    fun rejectedFaceFitHoldsTheLastGoodPoseBeforeFallingBack() {
+        val good = withIris(SyntheticFace.render(yaw = 20f, pxPerCm = 24f))
+        val bad = spoilFit(good)
+        val tracker = GazeTracker(SequenceDetector(listOf(good) + List(30) { bad }), 1024, 768, NoStorage)
+        tracker.headPoseMethod = HeadPoseMethod.FACE_FIT_3D
+
+        val first = runBlocking { tracker.processFrame() }!!
+        assertNotNull(tracker.getLastFaceFit())
+        val second = runBlocking { tracker.processFrame() }!!
+        assertNull("the spoiled frame's fit must be rejected", tracker.getLastFaceFit())
+        assertEquals(first.headYaw, second.headYaw, 1e-6f)
+
+        // After the hold time (frames are 33 ms apart) the classic estimate takes over.
+        var late: GazeResult? = null
+        repeat(20) { late = runBlocking { tracker.processFrame() } }
+        val classic = run(bad, HeadPoseMethod.CLASSIC).headYaw
+        assertEquals(classic, late!!.headYaw, 1e-6f)
+        assertTrue("the hold must have mattered", abs(classic - first.headYaw) > 0.5f)
+    }
+
     @Test
     fun oneEuroModeRunsThroughTheTracker() {
         val tracker = tracker(SyntheticFace.render())
@@ -83,12 +108,40 @@ class GazeTrackerHeadPoseTest {
         return runBlocking { tracker.processFrame() }!!
     }
 
-    private fun tracker(face: List<LandmarkPoint>): GazeTracker {
-        // Put each iris between its eye corners so the gaze maths has valid input.
+    private fun tracker(face: List<LandmarkPoint>): GazeTracker =
+        GazeTracker(FakeDetector(withIris(face)), 1024, 768, NoStorage)
+
+    /** Put each iris between its eye corners so the gaze maths has valid input. */
+    private fun withIris(face: List<LandmarkPoint>): List<LandmarkPoint> {
         val withIris = face.toMutableList()
         withIris[468] = midpoint(face[33], face[133])
         withIris[473] = midpoint(face[362], face[263])
-        return GazeTracker(FakeDetector(withIris), 1024, 768, NoStorage)
+        return withIris
+    }
+
+    /** Move the cheekbones far out of place so the 3D fit is rejected; the
+     *  classic estimator's points (nose, forehead, eye corners) are untouched. */
+    private fun spoilFit(face: List<LandmarkPoint>): List<LandmarkPoint> {
+        val spoiled = face.toMutableList()
+        for (i in listOf(116, 345, 123, 352, 50, 280)) {
+            val p = face[i]
+            spoiled[i] = LandmarkPoint(p.x + 0.3f, p.y + 0.3f, p.z)
+        }
+        return spoiled
+    }
+
+    private class SequenceDetector(private val frames: List<List<LandmarkPoint>>) : FaceLandmarkDetector {
+        private var t = 0L
+        private var index = 0
+        override fun initialize(useGpu: Boolean) = true
+        override suspend fun detectLandmarks(): FaceLandmarkResult {
+            t += 33
+            val face = frames[minOf(index++, frames.size - 1)]
+            return FaceLandmarkResult(face, SyntheticFace.W.toInt(), SyntheticFace.H.toInt(), t)
+        }
+        override fun isReady() = true
+        override fun isUsingGpu() = false
+        override fun close() {}
     }
 
     private fun midpoint(a: LandmarkPoint, b: LandmarkPoint) =

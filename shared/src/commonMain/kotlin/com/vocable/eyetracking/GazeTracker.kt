@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.vocable.eyetracking
 
 import com.vocable.eyetracking.calibration.DynamicGazeCalibration
@@ -16,6 +18,8 @@ import com.vocable.platform.FaceLandmarkDetector
 import com.vocable.platform.Logger
 import com.vocable.platform.Storage
 import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
  * Main gaze tracking coordinator for KMP.
@@ -42,6 +46,9 @@ class GazeTracker(
     private val eyeball3DCalculator = Eyeball3DGazeCalculator()
     private val faceFitSolver = FaceFitHeadPoseSolver()
     private var lastFaceFit: FaceFitHeadPose? = null
+    // Last accepted fit and its frame time, held across briefly rejected frames.
+    private var heldFaceFit: FaceFitHeadPose? = null
+    private var heldFaceFitMs = 0L
 
     // Smoothing filters
     private val kalmanFilter = KalmanFilter2D()
@@ -84,7 +91,9 @@ class GazeTracker(
     )
 
     @Volatile private var pendingGeometry: GeometryConfig? = null
-    @Volatile private var pendingSamples: List<SampleRequest> = emptyList()
+    // Appended from the app's thread and drained by the processing thread, so
+    // it needs an atomic swap: a plain read-then-write could drop a sample.
+    private val pendingSamples = AtomicReference<List<SampleRequest>>(emptyList())
     @Volatile private var pendingReset = false
     @Volatile private var pendingRestore: String? = null
 
@@ -132,7 +141,7 @@ class GazeTracker(
      * timestamps). Applied on the next frame. Frames where the eyes were not
      * steady are ignored, and samples that disagree badly are rejected.
      *
-     * @param weight 0.5 for a dwell selection, about 3 for a deliberate recenter.
+     * @param weight 0.5 for a dwell selection or double-blink recenter, 2 for the recenter button.
      * @param force Skip outlier rejection (deliberate actions only).
      */
     fun addCalibrationSample(
@@ -140,14 +149,18 @@ class GazeTracker(
         windowStartMs: Long, windowEndMs: Long,
         weight: Float, force: Boolean = false
     ) {
-        pendingSamples = pendingSamples + SampleRequest(
+        val request = SampleRequest(
             targetX, targetY, windowStartMs, windowEndMs, weight.toDouble(), force
         )
+        while (true) {
+            val current = pendingSamples.load()
+            if (pendingSamples.compareAndSet(current, current + request)) return
+        }
     }
 
     /** Forget everything the self-calibration has learned. */
     fun resetSelfCalibration() {
-        pendingSamples = emptyList()
+        pendingSamples.store(emptyList())
         pendingReset = true
     }
 
@@ -228,6 +241,12 @@ class GazeTracker(
         internal const val EYEBALL_YAW_UNITS_PER_DEGREE = 0.32f
         internal const val PITCH_UNITS_PER_DEGREE = 1.57f
         private const val CLASSIC_ANGLE_LIMIT = 45f
+        /**
+         * How long the last good face fit stands in for rejected frames. The
+         * classic estimate is on a different, distance-dependent scale, so
+         * switching to it for a frame or two would jump the cursor.
+         */
+        internal const val FACE_FIT_HOLD_MS = 500L
 
         // Self-calibrating mode
         internal const val SELF_CALIBRATION_KEY = "selfCalibratingGaze.v1"
@@ -246,31 +265,43 @@ class GazeTracker(
 
     /**
      * Head pose for compensation, in the classic estimator's units.
-     * Uses the 3D face fit when selected, falling back to [classic] when the
-     * fit is rejected (missing landmarks or a poor fit).
+     * Uses the 3D face fit when selected. When a frame's fit is rejected
+     * (missing landmarks or a poor fit), the last good fit is reused for up to
+     * [FACE_FIT_HOLD_MS]; only a longer loss falls back to [classic].
      */
     private fun headPoseForCompensation(
         landmarks: List<LandmarkPoint>,
         frameWidth: Float,
         frameHeight: Float,
+        timestampMs: Long,
         yawUnitsPerDegree: Float,
         classic: () -> Triple<Float, Float, Float>
     ): Triple<Float, Float, Float> {
-        if (headPoseMethod == HeadPoseMethod.FACE_FIT_3D) {
-            val fit = faceFitSolver.solve(landmarks, frameWidth, frameHeight)
-            lastFaceFit = fit
-            if (fit != null) {
-                return Triple(
-                    (fit.yaw * yawUnitsPerDegree).coerceIn(-CLASSIC_ANGLE_LIMIT, CLASSIC_ANGLE_LIMIT),
-                    (fit.pitch * PITCH_UNITS_PER_DEGREE).coerceIn(-CLASSIC_ANGLE_LIMIT, CLASSIC_ANGLE_LIMIT),
-                    fit.roll.coerceIn(-CLASSIC_ANGLE_LIMIT, CLASSIC_ANGLE_LIMIT)
-                )
-            }
-        } else {
+        if (headPoseMethod != HeadPoseMethod.FACE_FIT_3D) {
             lastFaceFit = null
+            heldFaceFit = null
+            return classic()
         }
+        val fit = faceFitSolver.solve(landmarks, frameWidth, frameHeight)
+        lastFaceFit = fit
+        if (fit != null) {
+            heldFaceFit = fit
+            heldFaceFitMs = timestampMs
+            return toClassicUnits(fit, yawUnitsPerDegree)
+        }
+        val held = heldFaceFit
+        if (held != null && timestampMs - heldFaceFitMs in 0..FACE_FIT_HOLD_MS) {
+            return toClassicUnits(held, yawUnitsPerDegree)
+        }
+        heldFaceFit = null
         return classic()
     }
+
+    private fun toClassicUnits(fit: FaceFitHeadPose, yawUnitsPerDegree: Float) = Triple(
+        (fit.yaw * yawUnitsPerDegree).coerceIn(-CLASSIC_ANGLE_LIMIT, CLASSIC_ANGLE_LIMIT),
+        (fit.pitch * PITCH_UNITS_PER_DEGREE).coerceIn(-CLASSIC_ANGLE_LIMIT, CLASSIC_ANGLE_LIMIT),
+        fit.roll.coerceIn(-CLASSIC_ANGLE_LIMIT, CLASSIC_ANGLE_LIMIT)
+    )
 
     /**
      * Process a frame and estimate gaze.
@@ -301,7 +332,7 @@ class GazeTracker(
     ): GazeResult? {
         // Estimate head pose
         val (headYaw, headPitch, headRoll) = headPoseForCompensation(
-            landmarks, frameWidth, frameHeight, IRIS_YAW_UNITS_PER_DEGREE
+            landmarks, frameWidth, frameHeight, timestampMs, IRIS_YAW_UNITS_PER_DEGREE
         ) { gazeCalculator.estimateHeadPose(landmarks) }
 
         // Detect blinks (EAR-based, distance-invariant)
@@ -433,7 +464,7 @@ class GazeTracker(
         timestampMs: Long = 0L
     ): GazeResult? {
         val (headYaw, headPitch, headRoll) = headPoseForCompensation(
-            landmarks, frameWidth, frameHeight, EYEBALL_YAW_UNITS_PER_DEGREE
+            landmarks, frameWidth, frameHeight, timestampMs, EYEBALL_YAW_UNITS_PER_DEGREE
         ) { eyeball3DCalculator.estimateHeadPose(landmarks, frameWidth, frameHeight) }
 
         val leftBlink = eyeball3DCalculator.detectBlink(
@@ -628,9 +659,8 @@ class GazeTracker(
             storage.saveString(SELF_CALIBRATION_KEY, "")
             publishSelfCalibrationStatus()
         }
-        val samples = pendingSamples
+        val samples = pendingSamples.exchange(emptyList())
         if (samples.isNotEmpty()) {
-            pendingSamples = emptyList()
             var changed = false
             for (request in samples) changed = applySample(request) || changed
             if (changed) {
@@ -831,6 +861,7 @@ class GazeTracker(
         lastGazeY = null
         lastSmoothTimestampNs = null
         lastFaceFit = null
+        heldFaceFit = null
     }
 
     /**

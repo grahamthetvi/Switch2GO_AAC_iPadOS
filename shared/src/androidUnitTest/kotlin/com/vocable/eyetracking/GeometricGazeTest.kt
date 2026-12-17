@@ -116,6 +116,21 @@ class GeometricGazeTest {
     }
 
     @Test
+    fun forcedSamplesDoNotLoosenOutlierRejection() {
+        val cal = DynamicGazeCalibration()
+        repeat(10) { i ->
+            val m = (i - 5) * 3.0
+            cal.addSample(arrayOf(EyeAngles(m, 0.0), null), arrayOf(EyeAngles(m + 2, 0.0), null), 1.0)
+        }
+        val residual = cal.residualRmsDeg
+        val threshold = cal.currentRejectionThreshold()
+        // A forced sample far from the model (e.g. a recenter while looking elsewhere).
+        assertTrue(cal.addSample(arrayOf(EyeAngles(0.0, 0.0), null), arrayOf(EyeAngles(25.0, 10.0), null), 2.0, force = true))
+        assertEquals(residual, cal.residualRmsDeg, 1e-12)
+        assertEquals(threshold, cal.currentRejectionThreshold(), 1e-12)
+    }
+
+    @Test
     fun calibrationSurvivesSaveAndLoad() {
         val cal = DynamicGazeCalibration()
         cal.addSample(arrayOf(EyeAngles(5.0, 1.0), EyeAngles(4.0, 1.0)), arrayOf(EyeAngles(8.0, 2.0), EyeAngles(7.0, 3.0)), 1.0)

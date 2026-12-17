@@ -565,7 +565,7 @@ class GazeTrackingManager: ObservableObject {
             DebugLog.warn("Recenter skipped: no recent gaze", tag: "EyeGaze")
             return false
         }
-        return recenterCursor()
+        return recenterCursor(source: .button)
     }
     
     private func setupBodyGestureCallbacks() {
@@ -1152,7 +1152,11 @@ class GazeTrackingManager: ObservableObject {
         let adjustedX = adjustedXUnclamped.coerceIn(min: -1, max: 1)
         let adjustedY = adjustedYUnclamped.coerceIn(min: -1, max: 1)
 
-        let amplification = Float(AppSettings.shared.gazeAmplification)
+        // Self-calibrating gaze is already an absolute screen position, so
+        // amplifying it would push the pointer away from where the student looks.
+        let amplification = gazeTracker.selfCalibratingGaze
+            ? 1
+            : Float(AppSettings.shared.gazeAmplification)
         let amplifiedX = (adjustedX * amplification).coerceIn(min: -1, max: 1)
         let amplifiedY = (adjustedY * amplification).coerceIn(min: -1, max: 1)
 
@@ -1415,7 +1419,8 @@ class GazeTrackingManager: ObservableObject {
         gazeTracker?.reset()
         // Users rely on this button to recenter the cursor. Clearing calibration
         // math alone left gazeOffsetX/Y untouched — also run the double-blink path.
-        recenterCursor()
+        // No self-calibration sample: the user is looking at Settings, not the centre.
+        recenterCursor(source: .calibrationReset)
     }
 
     private func applyCurrentSettings(_ settings: AppSettings) {
@@ -1528,8 +1533,24 @@ class GazeTrackingManager: ObservableObject {
         headPoseTracker.reset()
     }
 
+    /// What asked for a recenter. Self-calibrating gaze trusts each one
+    /// differently as evidence that the student was looking at the centre.
+    private enum RecenterSource {
+        /// The recenter button: deliberate, so a strong sample that skips
+        /// outlier rejection.
+        case button
+        /// A double blink can be accidental and happen anywhere on screen:
+        /// a weak sample that outlier rejection may still refuse.
+        case doubleBlink
+        /// Auto-recenter fires because the model already says "centre", so it
+        /// is no new evidence: no sample.
+        case auto
+        /// Reset Calibration in Settings: the user is looking at Settings: no sample.
+        case calibrationReset
+    }
+
     @discardableResult
-    private func recenterCursor() -> Bool {
+    private func recenterCursor(source: RecenterSource) -> Bool {
         let now = CACurrentMediaTime()
 
         if lastRecenterTime > 0, now - lastRecenterTime < blinkCooldown {
@@ -1539,19 +1560,27 @@ class GazeTrackingManager: ObservableObject {
         let bounds = currentScreenBounds()
 
         if let gazeTracker, gazeTracker.selfCalibratingGaze {
-            // Self-calibrating gaze: "I am looking at the centre" is strong
-            // evidence for the learner, so use it instead of a pointer offset.
+            // Self-calibrating gaze uses no pointer offset; a deliberate
+            // recenter is evidence for the learner instead.
             gazeOffsetX = 0
             gazeOffsetY = 0
             let nowMs = Int64(now * 1000)
-            gazeTracker.addCalibrationSample(
-                targetX: Float(bounds.midX),
-                targetY: Float(bounds.midY),
-                windowStartMs: nowMs - 1200,
-                windowEndMs: nowMs,
-                weight: 2,
-                force: true
-            )
+            let sample: (weight: Float, force: Bool)?
+            switch source {
+            case .button: sample = (2, true)
+            case .doubleBlink: sample = (0.5, false)
+            case .auto, .calibrationReset: sample = nil
+            }
+            if let sample {
+                gazeTracker.addCalibrationSample(
+                    targetX: Float(bounds.midX),
+                    targetY: Float(bounds.midY),
+                    windowStartMs: nowMs - 1200,
+                    windowEndMs: nowMs,
+                    weight: sample.weight,
+                    force: sample.force
+                )
+            }
         } else if let rawX = lastRawGazeX, let rawY = lastRawGazeY {
             gazeOffsetX = rawX
             gazeOffsetY = rawY
@@ -1592,7 +1621,7 @@ class GazeTrackingManager: ObservableObject {
                 let timeSinceLastBlink = now - lastBlinkEndTime
                 if timeSinceLastBlink <= doubleBlinkWindow && lastBlinkEndTime > 0 {
                     lastBlinkEndTime = 0
-                    recenterCursor()
+                    recenterCursor(source: .doubleBlink)
                 } else {
                     lastBlinkEndTime = now
                 }
@@ -1624,7 +1653,7 @@ class GazeTrackingManager: ObservableObject {
                 gazeCenteredStartTime = now
                 isGazeCentered = true
             } else if now - gazeCenteredStartTime >= autoRecenterDuration {
-                recenterCursor()
+                recenterCursor(source: .auto)
                 isGazeCentered = false
                 gazeCenteredStartTime = 0
             }

@@ -28,9 +28,10 @@ calibrating.
    the pointer in roughly the right area from the first second.
 2. **It learns from the student's own selections.** Every completed gaze dwell
    says "the student was probably looking at this button". The model adjusts 4
-   numbers per eye (a scale and an offset for left–right and for up–down). A
-   recenter (double-blink or the recenter button) is a stronger "I am looking at
-   the centre" signal.
+   numbers per eye (a scale and an offset for left–right and for up–down). The
+   recenter button is a stronger "I am looking at the centre" signal; a
+   double-blink recenter is a weak one, because blinks can be accidental.
+   Auto-recenter and Reset Calibration in Settings teach it nothing.
 3. **Because the head is handled by geometry, what it learns stays valid when
    the student shifts, leans or turns.**
 
@@ -43,7 +44,9 @@ pointer itself may be off):
 - **Outlier rejection:** a selection that disagrees by more than about 6° with
   the current model is ignored (the student was probably looking elsewhere).
 - **Steady eyes only:** frames where the eyes wander during the dwell are ignored.
-- **Weights:** a dwell counts 0.5; a recenter counts 2; old evidence fades.
+- **Weights:** a dwell or a double-blink recenter counts 0.5; the recenter
+  button counts 2 and is the only evidence that skips outlier rejection (and it
+  does not loosen the rejection threshold); old evidence fades.
 - **Only real gaze dwells count:** switch presses, scanning and repeat
   activations are never used as evidence.
 - **Reset button** in developer mode, and the classic calibration stays
