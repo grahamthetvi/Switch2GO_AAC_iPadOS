@@ -40,7 +40,7 @@ struct MediaPlaybackOverlayView: View {
                     && gazeManager.isFaceDetected
                     && gazeManager.isCursorVisible {
                     GazePointerView(
-                        position: gazeManager.gazePosition,
+                        position: dwellManager.snapTarget ?? gazeManager.gazePosition,
                         dwellProgress: dwellManager.dwellProgress,
                         isDwelling: dwellManager.hoveredButtonId != nil
                     )

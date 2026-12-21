@@ -255,6 +255,13 @@ extension FaceLandmarkService: FaceLandmarkerLiveStreamDelegate {
             notifyDetectorNoFace()
             return
         }
+
+        // Live stats: frames are stamped with CACurrentMediaTime() in ms when sent.
+        let latencyMs = CACurrentMediaTime() * 1000 - Double(timestampInMilliseconds)
+        TrackingStats.shared.recordDetection(
+            faceFound: result?.faceLandmarks.first != nil,
+            latencyMs: latencyMs
+        )
  
         guard let result = result,
               let firstFace = result.faceLandmarks.first else {
@@ -296,6 +303,13 @@ private extension FaceLandmarkService {
 
             let width = Int32(self.latestFrameSize.width)
             let height = Int32(self.latestFrameSize.height)
+            if TrackingStats.shared.isRecording {
+                TrackingStats.shared.recordFaceSize(
+                    landmarks: landmarks.map { (x: $0.x, y: $0.y) },
+                    frameWidth: Int(width),
+                    frameHeight: Int(height)
+                )
+            }
             let landmarkArrays = landmarks.map { landmark in
                 self.toKotlinFloatArray([landmark.x, landmark.y, landmark.z])
             }

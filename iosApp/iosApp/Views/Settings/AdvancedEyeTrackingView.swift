@@ -52,6 +52,26 @@ struct AdvancedEyeTrackingView: View {
                 .background(Color(UIColor.secondarySystemBackground))
                 .cornerRadius(12)
                 
+                // Head Angle Estimate
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Head Angle Estimate")
+                        .font(.title3)
+                        .fontWeight(.bold)
+
+                    HStack(spacing: 12) {
+                        headPoseMethodButton(mode: "classic", label: "Classic")
+                        headPoseMethodButton(mode: "faceFit3D", label: "3D Face Fit")
+                    }
+
+                    Text("3D Face Fit fits a 3D face model to the camera image. Talking, and sitting closer or further away, do not change it. Recalibrate after switching. Eye gaze mode only.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .padding(.horizontal)
+                }
+                .padding()
+                .background(Color(UIColor.secondarySystemBackground))
+                .cornerRadius(12)
+
                 // Smoothing Mode
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Smoothing Mode")
@@ -63,7 +83,12 @@ struct AdvancedEyeTrackingView: View {
                         smoothingButton(mode: "kalman", label: "Kalman Filter")
                         smoothingButton(mode: "adaptive", label: "Adaptive Kalman (Recommended)")
                         smoothingButton(mode: "combined", label: "Combined")
+                        smoothingButton(mode: CursorOneEuroFilter.settingValue, label: "One Euro")
                     }
+
+                    Text("One Euro holds the cursor steady while the eyes rest and follows quickly when they jump. Cursor Sensitivity (in Timing & Sensitivity) sets how strong it is.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
                 .padding()
                 .background(Color(UIColor.secondarySystemBackground))
@@ -113,6 +138,38 @@ struct AdvancedEyeTrackingView: View {
                     Text("Behavior")
                         .font(.title3)
                         .fontWeight(.bold)
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        Toggle(isOn: $settings.buttonSnapping) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Button Snapping")
+                                    .font(.headline)
+                                Text("Pull the pointer onto the nearest button and hold it in the centre while you look at it. Helps when the pointer wobbles or lands between buttons.")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+
+                        if settings.buttonSnapping {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Snap Distance: \(Int(settings.buttonSnapDistance)) pt")
+                                    .font(.subheadline)
+                                Slider(
+                                    value: $settings.buttonSnapDistance,
+                                    in: AppSettings.buttonSnapDistanceRange,
+                                    step: 10
+                                )
+                                .accessibilityLabel(Text("Snap Distance"))
+                                .accessibilityValue(Text("\(Int(settings.buttonSnapDistance)) points"))
+                                Text("How far outside a button the pointer can be and still snap onto it.")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                    .padding()
+                    .background(Color(UIColor.tertiarySystemBackground))
+                    .cornerRadius(10)
 
                     Toggle(isOn: $settings.enableOutOfBoundsHiding) {
                         VStack(alignment: .leading, spacing: 4) {
@@ -295,6 +352,21 @@ struct AdvancedEyeTrackingView: View {
         }
     }
     
+    private func headPoseMethodButton(mode: String, label: String) -> some View {
+        Button(action: {
+            settings.headPoseMethod = mode
+        }) {
+            Text(label)
+                .font(.headline)
+                .foregroundColor(settings.headPoseMethod == mode ? .white : .primary)
+                .frame(maxWidth: .infinity)
+                .padding()
+                .background(settings.headPoseMethod == mode ? Color.blue : Color(UIColor.tertiarySystemBackground))
+                .cornerRadius(10)
+        }
+        .accessibilityAddTraits(settings.headPoseMethod == mode ? .isSelected : [])
+    }
+
     private func smoothingButton(mode: String, label: String) -> some View {
         Button(action: {
             settings.smoothingMode = mode
