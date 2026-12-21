@@ -115,19 +115,29 @@ class GeometricGazeTest {
         assertTrue(cal.addSample(arrayOf(EyeAngles(0.0, 0.0), null), arrayOf(EyeAngles(25.0, 10.0), null), 1.0, force = true))
     }
 
+    /**
+     * The recenter button may be pressed while the student looks elsewhere. The
+     * forced samples pull the model off, so the rejection threshold has to widen
+     * with them, or every correct selection afterwards would be refused for good.
+     */
     @Test
-    fun forcedSamplesDoNotLoosenOutlierRejection() {
+    fun modelRecoversAfterMistakenRecenters() {
         val cal = DynamicGazeCalibration()
-        repeat(10) { i ->
-            val m = (i - 5) * 3.0
-            cal.addSample(arrayOf(EyeAngles(m, 0.0), null), arrayOf(EyeAngles(m + 2, 0.0), null), 1.0)
+        fun dwell(i: Int): Boolean {
+            val m = EyeAngles(((i * 7) % 5 - 2) * 6.0, ((i * 3) % 3 - 1) * 5.0)
+            val t = EyeAngles(m.yaw + 2, m.pitch)
+            return cal.addSample(arrayOf(m, m), arrayOf(t, t), 0.5)
         }
-        val residual = cal.residualRmsDeg
-        val threshold = cal.currentRejectionThreshold()
-        // A forced sample far from the model (e.g. a recenter while looking elsewhere).
-        assertTrue(cal.addSample(arrayOf(EyeAngles(0.0, 0.0), null), arrayOf(EyeAngles(25.0, 10.0), null), 2.0, force = true))
-        assertEquals(residual, cal.residualRmsDeg, 1e-12)
-        assertEquals(threshold, cal.currentRejectionThreshold(), 1e-12)
+        repeat(10) { dwell(it) }
+        val centre = EyeAngles(0.0, 0.0)
+        val wrong = EyeAngles(20.0, 0.0)
+        repeat(2) { cal.addSample(arrayOf(centre, centre), arrayOf(wrong, wrong), 2.0, force = true) }
+        val pulledTo = cal.biases(0)[0]
+        assertTrue("the mistake must have moved the model", pulledTo > 8.0)
+
+        val accepted = (0 until 40).count { dwell(it) }
+        assertEquals(40, accepted)
+        assertTrue("bias should return toward 2°, was ${cal.biases(0)[0]}", cal.biases(0)[0] < 5.0)
     }
 
     @Test

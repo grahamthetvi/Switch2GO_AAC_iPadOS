@@ -861,7 +861,8 @@ class GazeTracker(
         lastGazeY = null
         lastSmoothTimestampNs = null
         lastFaceFit = null
-        heldFaceFit = null
+        // heldFaceFit is kept: every recenter calls reset(), and dropping it
+        // would jump to the classic scale. FACE_FIT_HOLD_MS already limits its age.
     }
 
     /**

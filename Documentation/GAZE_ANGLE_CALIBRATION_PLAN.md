@@ -45,8 +45,9 @@ pointer itself may be off):
   the current model is ignored (the student was probably looking elsewhere).
 - **Steady eyes only:** frames where the eyes wander during the dwell are ignored.
 - **Weights:** a dwell or a double-blink recenter counts 0.5; the recenter
-  button counts 2 and is the only evidence that skips outlier rejection (and it
-  does not loosen the rejection threshold); old evidence fades.
+  button counts 2 and is the only evidence that skips outlier rejection; old
+  evidence fades. If a recenter disagrees a lot with the model, the rejection
+  limit widens for a while, so a mistaken press can be unlearned.
 - **Only real gaze dwells count:** switch presses, scanning and repeat
   activations are never used as evidence.
 - **Reset button** in developer mode, and the classic calibration stays

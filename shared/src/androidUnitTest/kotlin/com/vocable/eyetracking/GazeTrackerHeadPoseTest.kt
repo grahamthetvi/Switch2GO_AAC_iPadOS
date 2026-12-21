@@ -77,6 +77,11 @@ class GazeTrackerHeadPoseTest {
         assertNull("the spoiled frame's fit must be rejected", tracker.getLastFaceFit())
         assertEquals(first.headYaw, second.headYaw, 1e-6f)
 
+        // A recenter calls reset(); that must not drop the held pose either.
+        tracker.reset()
+        val afterReset = runBlocking { tracker.processFrame() }!!
+        assertEquals(first.headYaw, afterReset.headYaw, 1e-6f)
+
         // After the hold time (frames are 33 ms apart) the classic estimate takes over.
         var late: GazeResult? = null
         repeat(20) { late = runBlocking { tracker.processFrame() } }
