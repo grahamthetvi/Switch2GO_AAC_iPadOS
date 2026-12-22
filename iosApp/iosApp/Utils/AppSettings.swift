@@ -624,7 +624,6 @@ class AppSettings: ObservableObject {
             Keys.headPoseMethod: .string(headPoseMethod),
             Keys.buttonSnapping: .bool(buttonSnapping),
             Keys.buttonSnapDistance: .double(buttonSnapDistance),
-            Keys.selfCalibratingGaze: .bool(selfCalibratingGaze),
             Keys.childFaceSize: .bool(childFaceSize),
             Keys.eyeSelection: .string(eyeSelection),
             Keys.gazeAmplification: .double(gazeAmplification),
@@ -679,7 +678,8 @@ class AppSettings: ObservableObject {
         if let v = snapshot[Keys.smoothingMode]?.stringValue { smoothingMode = v }
         if let v = snapshot[Keys.headPoseMethod]?.stringValue { headPoseMethod = v }
         if let v = snapshot[Keys.buttonSnapping]?.boolValue { buttonSnapping = v }
-        if let v = snapshot[Keys.selfCalibratingGaze]?.boolValue { selfCalibratingGaze = v }
+        // selfCalibratingGaze is never backed up or restored: it is a beta whose
+        // switch only shows in developer mode, so staff could not turn it off.
         if let v = snapshot[Keys.childFaceSize]?.boolValue { childFaceSize = v }
         if let v = snapshot[Keys.buttonSnapDistance]?.doubleValue {
             buttonSnapDistance = min(max(v, Self.buttonSnapDistanceRange.lowerBound), Self.buttonSnapDistanceRange.upperBound)

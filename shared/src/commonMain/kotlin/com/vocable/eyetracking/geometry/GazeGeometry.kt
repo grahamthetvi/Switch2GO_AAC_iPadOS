@@ -34,7 +34,7 @@ data class ScreenGeometry(
 
 /** One eye's rotation relative to the head, in degrees. */
 data class EyeAngles(
-    /** > 0 toward the subject's own left. */
+    /** > 0 from landmark 33 toward 263 (the image's right for an upright face). */
     val yaw: Double,
     /** > 0 up. */
     val pitch: Double
@@ -49,7 +49,10 @@ data class EyeAngles(
  */
 class GazeFrame internal constructor(
     val timestampMs: Long,
-    /** Head rotation, head frame → S (row-major 3×3). */
+    /**
+     * Head frame → S (row-major 3×3). Orthogonal, so its transpose is its
+     * inverse. For a mirrored image it includes the left–right flip.
+     */
     internal val headRotation: DoubleArray,
     /** Eyeball centres in S (cm), index 0 = eye with landmarks 33/133/468, 1 = 362/263/473. Null if unusable. */
     internal val eyeCenters: Array<DoubleArray?>,
@@ -76,11 +79,16 @@ class GazeFrame internal constructor(
  *
  * @param focalLengthPx Camera focal length in camera-frame pixels.
  * @param screen Screen size and camera position for the current orientation.
+ * @param imageMirrored True when the camera image is mirrored like a selfie (the
+ *   iOS app does this). MediaPipe's landmarks look the same either way, so this
+ *   has to come from the camera setup; if it is wrong, the pointer moves the
+ *   opposite way sideways.
  * @param faceScale Real face size ÷ canonical (adult) face size. Children ≈ 0.85–0.95.
  */
 class GazeGeometry(
     var focalLengthPx: Float,
     var screen: ScreenGeometry,
+    var imageMirrored: Boolean,
     var faceScale: Float = 1f
 ) {
     companion object {
@@ -138,22 +146,22 @@ class GazeGeometry(
         val s = pose.scale.toDouble()
         val f = focalLengthPx.toDouble()
 
-        // Head rotation in S: the fit's rotation lives in a space with x along the
-        // image, y up and z toward the camera; S has z toward the user, and its x
-        // matches the fit's x in both the mirrored and unmirrored cases.
-        // So R_S = diag(-1, 1, -1) · R_fit.
+        // Head frame → S: the fit's space has x along the image, y up and z toward
+        // the camera. S has z toward the user and x to the user's right, which is
+        // the image's right in a mirrored image and its left otherwise.
+        // So R_S = diag(±1, 1, -1) · R_fit.
+        val sx = if (imageMirrored) 1.0 else -1.0
         val r = pose.rotation
         val rS = doubleArrayOf(
-            -r[0].toDouble(), -r[1].toDouble(), -r[2].toDouble(),
+            sx * r[0], sx * r[1], sx * r[2],
             r[3].toDouble(), r[4].toDouble(), r[5].toDouble(),
             -r[6].toDouble(), -r[7].toDouble(), -r[8].toDouble()
         )
 
         // Head origin in S (weak perspective): pixels → cm at the face's depth.
         val t = pose.translation
-        val uOrigin = if (pose.isMirrored) -t[0] else t[0]
+        val uOrigin = t[0]
         val vOrigin = -t[1]
-        val sx = if (pose.isMirrored) 1.0 else -1.0
         val cmPerPx = k / s
         val origin = doubleArrayOf(
             sx * (uOrigin - frameWidth / 2.0) * cmPerPx,

@@ -70,6 +70,78 @@ class GeometricGazeTest {
         }
     }
 
+    /**
+     * The student looks at the right half of the screen, with the camera image
+     * mirrored as in the app and landmark 33 on the image's left as MediaPipe
+     * always puts it. The pointer must land on the right, not be flipped.
+     */
+    @Test
+    fun lookingRightMovesThePointerRightInAMirroredImage() {
+        val pose = Scene.Pose(x = 3.0)
+        val right = floatArrayOf(1000f, 400f)
+        val landmarks = Scene.render(pose, Scene.lookAt(pose, right))
+        assertTrue("33 must be left of 263, as in MediaPipe output", landmarks[33].x < landmarks[263].x)
+
+        val geometry = Scene.geometry()
+        val frame = geometry.measure(solver.solve(landmarks, Scene.W, Scene.H)!!, landmarks, Scene.W, Scene.H, solver, 0L)!!
+        for (eye in 0..1) {
+            val p = geometry.project(frame, eye, frame.eyeAngles[eye]!!)!!
+            assertEquals(right[0], p[0], 20f)
+            assertEquals(right[1], p[1], 20f)
+        }
+    }
+
+    @Test
+    fun anUnmirroredCameraAlsoLandsOnTheTarget() {
+        val geometry = Scene.geometry(mirrored = false)
+        val rng = java.util.Random(12)
+        repeat(10) {
+            val pose = Scene.randomPose(rng)
+            val target = floatArrayOf(rng.nextFloat() * Scene.SCREEN.widthPoints, rng.nextFloat() * Scene.SCREEN.heightPoints)
+            val landmarks = Scene.render(pose, Scene.lookAt(pose, target, mirrored = false), mirrored = false)
+            assertTrue(landmarks[33].x < landmarks[263].x)
+            val frame = geometry.measure(solver.solve(landmarks, Scene.W, Scene.H)!!, landmarks, Scene.W, Scene.H, solver, 0L)!!
+            for (eye in 0..1) {
+                val p = geometry.project(frame, eye, frame.eyeAngles[eye]!!)!!
+                assertTrue(Scene.distanceCm(p, target) < 0.3)
+            }
+        }
+    }
+
+    /** Settings pauses tracking, so a reset must not depend on another frame arriving. */
+    @Test
+    fun resetClearsTheSavedCalibrationWithoutAnotherFrame() {
+        val storage = MemoryStorage()
+        val tracker = GazeTracker(SceneDetector(), 1180, 820, storage)
+        tracker.saveSelfCalibration()
+        assertTrue(storage.strings[GazeTracker.SELF_CALIBRATION_KEY]!!.isNotEmpty())
+        tracker.resetSelfCalibration()
+        assertEquals("", storage.strings[GazeTracker.SELF_CALIBRATION_KEY])
+    }
+
+    /** A 0.5 s dwell on a slow iPad gives only a few frames; the reason shown must be the real one. */
+    @Test
+    fun shortDwellsTeachAndTooFewFramesAreReportedAsSuch() {
+        val detector = SceneDetector()
+        val tracker = GazeTracker(detector, 1180, 820, MemoryStorage())
+        tracker.selfCalibratingGaze = true
+        tracker.configureGeometry(Scene.FOCAL_PX.toFloat(), Scene.SCREEN, imageMirrored = true)
+        val pose = Scene.Pose()
+        val tile = floatArrayOf(295f, 205f)
+        fun select(frames: Int) {
+            detector.landmarks = Scene.render(pose, Scene.lookAt(pose, tile))
+            val start = detector.time + 33
+            repeat(frames) { runBlocking { tracker.processFrame() } }
+            tracker.addCalibrationSample(tile[0], tile[1], start, detector.time, weight = 0.5f)
+            runBlocking { tracker.processFrame() }
+        }
+        select(frames = 2)
+        assertEquals(0, tracker.selfCalibrationStatus.acceptedSamples)
+        assertTrue(tracker.selfCalibrationStatus.lastSampleResult.contains("too few camera frames"))
+        select(frames = 3)
+        assertEquals(1, tracker.selfCalibrationStatus.acceptedSamples)
+    }
+
     @Test
     fun anglesTowardIsTheInverseOfProject() {
         val geometry = Scene.geometry()
@@ -167,7 +239,7 @@ class GeometricGazeTest {
         tracker.smoothingMode = SmoothingMode.SIMPLE_LERP
         tracker.setLerpFactor(1f) // no smoothing: measure the model itself
         tracker.selfCalibratingGaze = true
-        tracker.configureGeometry(Scene.FOCAL_PX.toFloat(), Scene.SCREEN)
+        tracker.configureGeometry(Scene.FOCAL_PX.toFloat(), Scene.SCREEN, imageMirrored = true)
 
         val before = meanErrorCm(tracker, detector, student, java.util.Random(99))
         assertTrue("uncalibrated error should be large: $before", before > 3.0)
@@ -203,7 +275,7 @@ class GeometricGazeTest {
         restored.smoothingMode = SmoothingMode.SIMPLE_LERP
         restored.setLerpFactor(1f)
         restored.selfCalibratingGaze = true
-        restored.configureGeometry(Scene.FOCAL_PX.toFloat(), Scene.SCREEN)
+        restored.configureGeometry(Scene.FOCAL_PX.toFloat(), Scene.SCREEN, imageMirrored = true)
         restored.loadSelfCalibration()
         val restoredError = meanErrorCm(restored, detector, student, java.util.Random(99))
         assertTrue("restored=$restoredError", restoredError < 2.0)
@@ -259,6 +331,12 @@ class GeometricGazeTest {
  * A synthetic student in front of a 10th/11th-generation-sized iPad in
  * landscape (camera centred above the screen), seen by a 480×360 camera
  * whose image is mirrored like the app's.
+ *
+ * MediaPipe numbers landmarks by how the face looks in the picture, so landmark
+ * 33 is on the image's left whether or not the picture is mirrored. In a
+ * mirrored picture 33 is therefore the student's own LEFT eye. The head frame
+ * follows the landmark numbers, so in a mirrored picture its x axis points to
+ * the student's right.
  */
 internal object Scene {
     const val W = 480f
@@ -270,7 +348,7 @@ internal object Scene {
         cameraXCm = 11.355f, cameraYCm = -0.55f
     )
 
-    fun geometry() = GazeGeometry(FOCAL_PX.toFloat(), SCREEN)
+    fun geometry(mirrored: Boolean = true) = GazeGeometry(FOCAL_PX.toFloat(), SCREEN, imageMirrored = mirrored)
 
     /** Head position in screen space S (cm) and turn in degrees (yaw > 0 = toward the user's right). */
     data class Pose(
@@ -299,8 +377,8 @@ internal object Scene {
         }
     }
 
-    /** Head rotation, head frame → S. Facing the screen is a half-turn about y. */
-    fun rotation(pose: Pose): DoubleArray {
+    /** Head frame → S. Facing the screen is a half-turn about y; mirroring then swaps the head's sides. */
+    fun rotation(pose: Pose, mirrored: Boolean = true): DoubleArray {
         val y = Math.toRadians(-pose.yaw)
         val p = Math.toRadians(-pose.pitch)
         val r = Math.toRadians(pose.roll)
@@ -308,7 +386,9 @@ internal object Scene {
         val rx = arrayOf(doubleArrayOf(1.0, 0.0, 0.0), doubleArrayOf(0.0, cos(p), -sin(p)), doubleArrayOf(0.0, sin(p), cos(p)))
         val rz = arrayOf(doubleArrayOf(cos(r), -sin(r), 0.0), doubleArrayOf(sin(r), cos(r), 0.0), doubleArrayOf(0.0, 0.0, 1.0))
         val face = arrayOf(doubleArrayOf(-1.0, 0.0, 0.0), doubleArrayOf(0.0, 1.0, 0.0), doubleArrayOf(0.0, 0.0, -1.0))
-        val m = mul(face, mul(mul(ry, rx), rz))
+        val side = if (mirrored) -1.0 else 1.0
+        val sides = arrayOf(doubleArrayOf(side, 0.0, 0.0), doubleArrayOf(0.0, 1.0, 0.0), doubleArrayOf(0.0, 0.0, 1.0))
+        val m = mul(mul(face, mul(mul(ry, rx), rz)), sides)
         return DoubleArray(9) { m[it / 3][it % 3] }
     }
 
@@ -319,8 +399,8 @@ internal object Scene {
     )
 
     /** True eye rotations (head frame) that look exactly at the target. */
-    fun lookAt(pose: Pose, target: FloatArray): Array<EyeAngles> {
-        val r = rotation(pose)
+    fun lookAt(pose: Pose, target: FloatArray, mirrored: Boolean = true): Array<EyeAngles> {
+        val r = rotation(pose, mirrored)
         val tx = target[0] / SCREEN.widthPoints * SCREEN.widthCm - SCREEN.cameraXCm
         val ty = SCREEN.cameraYCm - target[1] / SCREEN.heightPoints * SCREEN.heightCm
         return Array(2) { eye ->
@@ -336,14 +416,17 @@ internal object Scene {
         }
     }
 
-    /** MediaPipe-style landmarks (mirrored image, weak perspective). */
+    /** MediaPipe-style landmarks (weak perspective). */
     fun render(
         pose: Pose,
         eyes: Array<EyeAngles>,
         rng: java.util.Random? = null,
-        irisNoise: Double = 0.0
+        irisNoise: Double = 0.0,
+        mirrored: Boolean = true
     ): List<LandmarkPoint> {
-        val r = rotation(pose)
+        val r = rotation(pose, mirrored)
+        // Mirrored: the user's right is on the image's right. Unmirrored: on its left.
+        val imageSide = if (mirrored) 1.0 else -1.0
         val pxPerCm = FOCAL_PX / pose.z
         val points = MutableList(478) { LandmarkPoint(0.5f, 0.5f, 0f) }
         fun place(index: Int, a: DoubleArray, noise: Double = 0.0) {
@@ -351,7 +434,7 @@ internal object Scene {
             val nx = if (rng != null && noise > 0) rng.nextGaussian() * noise else 0.0
             val ny = if (rng != null && noise > 0) rng.nextGaussian() * noise else 0.0
             points[index] = LandmarkPoint(
-                ((W / 2 + s[0] * pxPerCm) / W + nx).toFloat(),
+                ((W / 2 + imageSide * s[0] * pxPerCm) / W + nx).toFloat(),
                 ((H / 2 - s[1] * pxPerCm) / H + ny).toFloat(),
                 ((s[2] - pose.z) * pxPerCm / W).toFloat()
             )

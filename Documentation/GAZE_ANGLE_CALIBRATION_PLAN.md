@@ -84,6 +84,12 @@ measured from new head positions: **4.7 cm before, about 1.0 cm after.**
 
 ### 4.1 Device checks (before anything else)
 
+0. **Left and right.** With the beta on, look at the right side of the screen:
+   the pointer must go right. The camera image is mirrored, and MediaPipe's
+   landmarks look the same either way, so the app tells the gaze model
+   (`CameraManager.isImageMirrored`). Also check that Center Stage comes back
+   after the beta is turned off.
+
 1. **Build in Xcode** and run the unit tests (`SelfCalibratingGazeTests`,
    `DwellSelectionManagerTests`).
 2. **10th/11th gen camera side.** Hold the iPad in portrait with the top

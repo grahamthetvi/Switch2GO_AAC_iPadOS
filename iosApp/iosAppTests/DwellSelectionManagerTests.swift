@@ -276,6 +276,61 @@ final class DwellSelectionManagerTests: XCTestCase {
         wait(for: [expectation], timeout: 1.0)
     }
 
+    /// With snapping on, a neighbour's wide padding used to take a gaze point near
+    /// the edge of the tile just selected. That forgot the selection, so the same
+    /// tile was dwelled on and spoken again without looking away.
+    func testSnappingDoesNotSelectTheSameTileAgainFromItsEdge() {
+        let savedDwell = AppSettings.shared.dwellTime
+        let savedRepeat = AppSettings.shared.enableRepeatDwell
+        defer {
+            AppSettings.shared.dwellTime = savedDwell
+            AppSettings.shared.enableRepeatDwell = savedRepeat
+            manager.reset()
+        }
+        AppSettings.shared.dwellTime = 0.12
+        AppSettings.shared.enableRepeatDwell = false
+        manager.snappingEnabled = true
+        manager.snapDistance = 60
+
+        manager.registerButton(id: "a", frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        manager.registerButton(id: "b", frame: CGRect(x: 212, y: 0, width: 200, height: 200))
+        manager.updateGazePosition(CGPoint(x: 100, y: 100))
+
+        let expectation = XCTestExpectation(description: "edge gaze does not repeat the selection")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            XCTAssertEqual(self.manager.activationToken, 1)
+        }
+        // Past the 0.5 s activation cooldown, rest 8pt inside a's edge, facing b.
+        for i in 0..<12 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6 + Double(i) * 0.05) {
+                self.manager.updateGazePosition(CGPoint(x: 192, y: 100))
+                XCTAssertNotEqual(self.manager.hoveredButtonId, "b")
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
+            XCTAssertEqual(self.manager.activationToken, 1)
+            // Really looking at b still selects b.
+            self.manager.updateGazePosition(CGPoint(x: 300, y: 100))
+            XCTAssertEqual(self.manager.hoveredButtonId, "b")
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 2.0)
+    }
+
+    /// The hidden game and media zones must not grow when snapping is on.
+    func testSnappingDoesNotEnlargeInvisibleZones() {
+        manager.snappingEnabled = true
+        manager.snapDistance = 120
+        manager.registerButton(id: "zone", frame: CGRect(x: 0, y: 0, width: 150, height: 110), snaps: false)
+
+        manager.updateGazePosition(CGPoint(x: 200, y: 50)) // 50pt outside
+        XCTAssertNil(manager.hoveredButtonId)
+
+        manager.updateGazePosition(CGPoint(x: 75, y: 50))
+        XCTAssertEqual(manager.hoveredButtonId, "zone")
+        XCTAssertNil(manager.snapTarget) // nothing visible to snap the pointer to
+    }
+
     func testDistanceToRect() {
         let rect = CGRect(x: 0, y: 0, width: 100, height: 100)
         XCTAssertEqual(DwellSelectionManager.distance(from: CGPoint(x: 50, y: 50), to: rect), 0)

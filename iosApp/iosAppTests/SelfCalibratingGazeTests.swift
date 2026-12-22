@@ -14,6 +14,13 @@ final class SelfCalibratingGazeTests: XCTestCase {
         XCTAssertNil(IPadGazeGeometry.focalLengthPixels(fieldOfViewDegrees: 60, zoomFactor: 1, frameLongSide: 0))
     }
 
+    func testCalibrationWindowIsLongEnoughForShortDwells() {
+        XCTAssertEqual(GazeTrackingManager.calibrationWindowMs(dwellTime: 0.5), 450)
+        XCTAssertEqual(GazeTrackingManager.calibrationWindowMs(dwellTime: 1.0), 600)
+        XCTAssertEqual(GazeTrackingManager.calibrationWindowMs(dwellTime: 0.1), 300) // never longer than the dwell
+        XCTAssertEqual(GazeTrackingManager.calibrationWindowMs(dwellTime: 2.0), 1200)
+    }
+
     func testLayoutsMatchThe264ppiScreens() {
         let small = IPadGazeGeometry.tenPointTwoInch
         XCTAssertEqual(small.widthCm, 15.59, accuracy: 0.02)   // 1620 px
