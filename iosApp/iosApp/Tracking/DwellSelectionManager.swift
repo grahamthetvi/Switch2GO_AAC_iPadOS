@@ -89,6 +89,9 @@ class DwellSelectionManager: ObservableObject {
     // Registered button frames (id -> frame in GazeCoordinateSpace)
     private var buttonFrames: [String: CGRect] = [:]
 
+    /// Buttons that never use the snap distance (see `registerButton`).
+    private var nonSnappingButtonIds: Set<String> = []
+
     // Ordered list of button IDs (for scanning mode)
     private var orderedButtonIds: [String] = []
 
@@ -144,8 +147,16 @@ class DwellSelectionManager: ObservableObject {
     /// Register a button's frame for hit-testing.
     /// Call this from a GeometryReader in each button's overlay.
     /// Ignores zero-size frames (layout not yet complete).
-    func registerButton(id: String, frame: CGRect) {
+    /// - Parameter snaps: Pass false for invisible gaze zones (game and media
+    ///   controls). They keep their normal size when button snapping is on, so
+    ///   looking near one does not trigger it.
+    func registerButton(id: String, frame: CGRect, snaps: Bool = true) {
         guard frame.width > 1 && frame.height > 1 else { return }
+        if snaps {
+            nonSnappingButtonIds.remove(id)
+        } else {
+            nonSnappingButtonIds.insert(id)
+        }
         let isNew = buttonFrames[id] == nil
         buttonFrames[id] = frame
         if isNew {
@@ -164,6 +175,7 @@ class DwellSelectionManager: ObservableObject {
     /// Remove a button's registration (e.g., when view disappears).
     func unregisterButton(id: String) {
         buttonFrames.removeValue(forKey: id)
+        nonSnappingButtonIds.remove(id)
         orderedButtonIds.removeAll { $0 == id }
         if hoveredButtonId == id {
             cancelDwell()
@@ -176,6 +188,7 @@ class DwellSelectionManager: ObservableObject {
     /// Clear all registered buttons (e.g., when leaving a screen).
     func clearAllButtons() {
         buttonFrames.removeAll()
+        nonSnappingButtonIds.removeAll()
         orderedButtonIds.removeAll()
         releasedAfterActivationButtonId = nil
         cancelDwell()
@@ -266,6 +279,8 @@ class DwellSelectionManager: ObservableObject {
         let releaseAfterActivation = hasActivatedCurrentDwell && !AppSettings.shared.enableRepeatDwell
         var unpadded: [(id: String, frame: CGRect)] = []
         var padded: [(id: String, frame: CGRect)] = []
+        // Just-selected tiles whose interior does not contain the point.
+        var heldFrames: [CGRect] = []
 
         for id in orderedButtonIds {
             guard isButtonAllowed(id), let frame = buttonFrames[id] else { continue }
@@ -278,9 +293,13 @@ class DwellSelectionManager: ObservableObject {
             let core = holdInterior ? postActivationRetentionFrame(for: frame) : frame
             if core.contains(position) {
                 unpadded.append((id, frame))
-            } else if !holdInterior,
-                      frame.insetBy(dx: -effectiveHitTestPadding, dy: -effectiveHitTestPadding).contains(position) {
-                padded.append((id, frame))
+            } else if holdInterior {
+                heldFrames.append(frame)
+            } else {
+                let padding = effectiveHitTestPadding(for: id)
+                if frame.insetBy(dx: -padding, dy: -padding).contains(position) {
+                    padded.append((id, frame))
+                }
             }
         }
 
@@ -293,7 +312,7 @@ class DwellSelectionManager: ObservableObject {
            let frame = buttonFrames[current] {
             let retention = releaseAfterActivation
                 ? postActivationRetentionFrame(for: frame)
-                : frame.insetBy(dx: -effectiveExitMargin, dy: -effectiveExitMargin)
+                : frame.insetBy(dx: -effectiveExitMargin(for: current), dy: -effectiveExitMargin(for: current))
             if retention.contains(position) {
                 return current
             }
@@ -301,21 +320,35 @@ class DwellSelectionManager: ObservableObject {
 
         // With snapping, padding can be wide, so pick the closest edge rather
         // than the closest centre (a big tile's centre can be far away).
-        return snappingEnabled
+        guard let candidate = snappingEnabled
             ? nearestEdgeButtonId(padded, to: position)
-            : nearestButtonId(padded, to: position)
+            : nearestButtonId(padded, to: position),
+              let candidateFrame = buttonFrames[candidate] else { return nil }
+
+        // A point on or beside a just-selected tile still belongs to that tile.
+        // If a neighbour's padding took it, the selection would be forgotten and
+        // the next frame would start a new dwell on the same tile, speaking it again.
+        let candidateDistance = Self.distance(from: position, to: candidateFrame)
+        if heldFrames.contains(where: { Self.distance(from: position, to: $0) <= candidateDistance }) {
+            return nil
+        }
+        return candidate
     }
 
-    /// Padding around each button that still counts as a hit.
-    private var effectiveHitTestPadding: CGFloat {
-        snappingEnabled ? max(hitTestPadding, snapDistance) : hitTestPadding
+    private func snaps(_ id: String) -> Bool {
+        snappingEnabled && !nonSnappingButtonIds.contains(id)
+    }
+
+    /// Padding around a button that still counts as a hit.
+    private func effectiveHitTestPadding(for id: String) -> CGFloat {
+        snaps(id) ? max(hitTestPadding, snapDistance) : hitTestPadding
     }
 
     /// Margin the pointer can drift outside the hovered button before leaving it.
     /// Never smaller than the snap distance, or a snapped button would be
     /// dropped and grabbed again on alternate frames.
-    private var effectiveExitMargin: CGFloat {
-        snappingEnabled ? max(exitMargin, snapDistance) : exitMargin
+    private func effectiveExitMargin(for id: String) -> CGFloat {
+        snaps(id) ? max(exitMargin, snapDistance) : exitMargin
     }
 
     private func nearestEdgeButtonId(_ hits: [(id: String, frame: CGRect)], to position: CGPoint) -> String? {
@@ -338,8 +371,8 @@ class DwellSelectionManager: ObservableObject {
             return
         }
         var target: CGPoint?
-        if snappingEnabled, isEnabled,
-           let id = hoveredButtonId, isButtonAllowed(id),
+        if isEnabled,
+           let id = hoveredButtonId, snaps(id), isButtonAllowed(id),
            let frame = buttonFrames[id] {
             target = CGPoint(x: frame.midX, y: frame.midY)
         }

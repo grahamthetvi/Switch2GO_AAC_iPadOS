@@ -37,6 +37,19 @@ class AppSettingsTests: XCTestCase {
         XCTAssertEqual(settings.trackingMode, "3D")
     }
     
+    /// The beta's switch only shows in developer mode, so a backup must not turn it on.
+    func testBackupDoesNotCarryTheSelfCalibratingGazeBeta() {
+        let saved = settings.selfCalibratingGaze
+        defer { settings.selfCalibratingGaze = saved }
+
+        settings.selfCalibratingGaze = true
+        XCTAssertNil(settings.exportSnapshot()["selfCalibratingGaze"])
+
+        settings.selfCalibratingGaze = false
+        settings.importSnapshot(["selfCalibratingGaze": .bool(true)]) // backup from an older version
+        XCTAssertFalse(settings.selfCalibratingGaze)
+    }
+
     func testSmoothingModeOptions() {
         let validModes = ["none", "simple", "kalman", "adaptive", "combined", "oneEuro"]
         settings.smoothingMode = "adaptive"

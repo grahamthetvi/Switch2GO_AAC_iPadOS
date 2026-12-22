@@ -261,7 +261,8 @@ private struct MediaGazeZoneRegistrar: View {
     }
 
     private func register() {
-        dwellManager.registerButton(id: id, frame: frame)
+        // Invisible zone: snapping must not enlarge it.
+        dwellManager.registerButton(id: id, frame: frame, snaps: false)
     }
 }
 

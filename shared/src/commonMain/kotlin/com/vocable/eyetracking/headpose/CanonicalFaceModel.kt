@@ -7,8 +7,8 @@ package com.vocable.eyetracking.headpose
  * Copyright 2020 The MediaPipe Authors. Licensed under the Apache License 2.0.
  * See THIRD_PARTY_NOTICES.md.
  *
- * Units are centimetres. Axes: x to the subject's left (image right when the
- * camera image is not mirrored), y up, z out of the face toward the camera.
+ * Units are centimetres. Axes: x to the image's right (the subject's
+ * left when the camera image is not mirrored), y up, z out of the face toward the camera.
  * Vertex numbers are the same as MediaPipe Face Mesh landmark indices.
  *
  * Only points that barely move with expression are used: forehead, nose
@@ -60,9 +60,4 @@ internal object CanonicalFaceModel {
 
     /** Highest landmark index needed, for bounds checks. */
     val maxIndex: Int = indices.maxOrNull() ?: 0
-
-    const val NOSE_TIP = 1
-    const val FOREHEAD = 10
-    const val EYE_CORNER_A = 33   // x < 0 in the model
-    const val EYE_CORNER_B = 263  // x > 0 in the model
 }

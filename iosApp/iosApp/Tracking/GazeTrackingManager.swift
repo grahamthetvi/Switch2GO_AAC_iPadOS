@@ -80,7 +80,7 @@ class GazeTrackingManager: ObservableObject {
     private var selfCalibrationGeometryReady = false
     private var selfCalibrationGeometryKey: String?
     private var centerStageAllowed: Bool?
-    private static let selfCalibrationStorageKey = "selfCalibratingGaze.v1"
+    private static let selfCalibrationStorageKey = "selfCalibratingGaze.v2"
 
     private var lastValidPosition: CGPoint?
     private var lastLandmarkTime: TimeInterval = 0
@@ -349,6 +349,9 @@ class GazeTrackingManager: ObservableObject {
                 logger: logger
             )
             gazeTracker?.loadSelfCalibration()
+            // A new tracker has no geometry yet, so make sure it is sent again.
+            selfCalibrationGeometryReady = false
+            selfCalibrationGeometryKey = nil
         } else {
             gazeTracker?.updateScreenDimensions(width: Int32(screenBounds.width), height: Int32(screenBounds.height))
             gazeTracker?.reset()
@@ -422,15 +425,28 @@ class GazeTrackingManager: ObservableObject {
               let gazeTracker, gazeTracker.selfCalibratingGaze,
               let frame = dwellManager.frame(forButton: activation.buttonId) else { return }
         let nowMs = Int64(CACurrentMediaTime() * 1000)
-        let dwellMs = Int64(max(0.3, settings.dwellTime) * 1000)
         gazeTracker.addCalibrationSample(
             targetX: Float(frame.midX),
             targetY: Float(frame.midY),
-            windowStartMs: nowMs - dwellMs * 6 / 10,
+            windowStartMs: nowMs - Self.calibrationWindowMs(dwellTime: settings.dwellTime),
             windowEndMs: nowMs,
             weight: 0.5,
             force: false
         )
+    }
+
+    /// How much of the end of a dwell counts as looking at the button: the last
+    /// 60%, but at least 450 ms (or the whole dwell if shorter) so that a short
+    /// dwell on a slow iPad still holds enough camera frames.
+    static func calibrationWindowMs(dwellTime: Double) -> Int64 {
+        let dwellMs = max(0.3, dwellTime) * 1000
+        return Int64(max(dwellMs * 0.6, min(dwellMs, 450)))
+    }
+
+    private func setCenterStageAllowed(_ allowed: Bool) {
+        guard centerStageAllowed != allowed else { return }
+        cameraManager.setCenterStageAllowed(allowed)
+        centerStageAllowed = allowed
     }
 
     /// Hand camera + screen geometry to the tracker when it changes. Main thread.
@@ -438,13 +454,14 @@ class GazeTrackingManager: ObservableObject {
         let settings = AppSettings.shared
         let wanted = settings.selfCalibratingGaze && settings.selectionMode == "eyeGaze"
 
-        if centerStageAllowed != !wanted {
-            cameraManager.setCenterStageAllowed(!wanted)
-            centerStageAllowed = !wanted
-        }
-        guard wanted, let gazeTracker else {
+        guard wanted else {
+            setCenterStageAllowed(true)
             selfCalibrationGeometryReady = false
-            if !wanted { SelfCalibrationMonitor.shared.update("Off") }
+            SelfCalibrationMonitor.shared.update("Off")
+            return
+        }
+        guard let gazeTracker else {
+            selfCalibrationGeometryReady = false
             return
         }
 
@@ -467,6 +484,8 @@ class GazeTrackingManager: ObservableObject {
                 boundsPoints: bounds.size,
                 screen: screen
               ) else {
+            // Falling back to classic gaze, which works with Center Stage.
+            setCenterStageAllowed(true)
             selfCalibrationGeometryReady = false
             SelfCalibrationMonitor.shared.update(
                 "Unavailable on this screen (\(IPadGazeGeometry.modelIdentifier)). Needs a supported iPad, full screen. Using classic gaze."
@@ -474,10 +493,18 @@ class GazeTrackingManager: ObservableObject {
             return
         }
 
+        setCenterStageAllowed(false)
+
+        let mirrored = cameraManager.isImageMirrored
         let faceScale: Float = settings.childFaceSize ? 0.9 : 1.0
-        let key = "\(orientation.rawValue)|\(bounds.size.width)x\(bounds.size.height)|\(focal)|\(faceScale)"
+        let key = "\(orientation.rawValue)|\(bounds.size.width)x\(bounds.size.height)|\(focal)|\(mirrored)|\(faceScale)"
         if key != selfCalibrationGeometryKey {
-            gazeTracker.configureGeometry(focalLengthPx: focal, screen: geometry, faceScale: faceScale)
+            gazeTracker.configureGeometry(
+                focalLengthPx: focal,
+                screen: geometry,
+                imageMirrored: mirrored,
+                faceScale: faceScale
+            )
             selfCalibrationGeometryKey = key
             DebugLog.info(
                 "Self-cal geometry: focal \(Int(focal))px, screen \(geometry.widthCm)x\(geometry.heightCm)cm, camera (\(geometry.cameraXCm), \(geometry.cameraYCm))cm",

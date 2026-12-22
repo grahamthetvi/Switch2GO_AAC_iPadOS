@@ -83,7 +83,10 @@ class GazeTracker(
     // over through @Volatile references and applied at the start of the next
     // frame, so the model itself is only touched by the processing thread.
 
-    private class GeometryConfig(val focalLengthPx: Float, val screen: ScreenGeometry, val faceScale: Float)
+    private class GeometryConfig(
+        val focalLengthPx: Float, val screen: ScreenGeometry,
+        val imageMirrored: Boolean, val faceScale: Float
+    )
     private class SampleRequest(
         val targetX: Float, val targetY: Float,
         val windowStartMs: Long, val windowEndMs: Long,
@@ -129,10 +132,14 @@ class GazeTracker(
      * Camera and screen geometry for [selfCalibratingGaze]. Call when tracking
      * starts and whenever the orientation or camera changes.
      * @param focalLengthPx Camera focal length in camera-frame pixels.
+     * @param imageMirrored Whether the camera image is mirrored like a selfie.
      * @param faceScale Real face size ÷ adult canonical face (children ≈ 0.9).
      */
-    fun configureGeometry(focalLengthPx: Float, screen: ScreenGeometry, faceScale: Float = 1f) {
-        pendingGeometry = GeometryConfig(focalLengthPx, screen, faceScale)
+    fun configureGeometry(
+        focalLengthPx: Float, screen: ScreenGeometry,
+        imageMirrored: Boolean, faceScale: Float = 1f
+    ) {
+        pendingGeometry = GeometryConfig(focalLengthPx, screen, imageMirrored, faceScale)
     }
 
     /**
@@ -158,10 +165,15 @@ class GazeTracker(
         }
     }
 
-    /** Forget everything the self-calibration has learned. */
+    /**
+     * Forget everything the self-calibration has learned. The saved copy is
+     * cleared straight away, because the next frame (which resets the model)
+     * may never come: Settings pauses tracking, and the app can close there.
+     */
     fun resetSelfCalibration() {
         pendingSamples.store(emptyList())
         pendingReset = true
+        storage.saveString(SELF_CALIBRATION_KEY, "")
     }
 
     /**
@@ -249,10 +261,11 @@ class GazeTracker(
         internal const val FACE_FIT_HOLD_MS = 500L
 
         // Self-calibrating mode
-        internal const val SELF_CALIBRATION_KEY = "selfCalibratingGaze.v1"
+        // v1 was learned with left and right swapped, so it must not be loaded.
+        internal const val SELF_CALIBRATION_KEY = "selfCalibratingGaze.v2"
         private const val RECENT_FRAMES_MS = 4000L
         private const val MAX_RECENT_FRAMES = 240
-        private const val MIN_SAMPLE_FRAMES = 4
+        private const val MIN_SAMPLE_FRAMES = 3
         private const val MAX_FIXATION_SPREAD_DEG = 4.5
         private const val SAVE_EVERY_SAMPLES = 5
     }
@@ -640,10 +653,11 @@ class GazeTracker(
             pendingGeometry = null
             val existing = gazeGeometry
             if (existing == null) {
-                gazeGeometry = GazeGeometry(config.focalLengthPx, config.screen, config.faceScale)
+                gazeGeometry = GazeGeometry(config.focalLengthPx, config.screen, config.imageMirrored, config.faceScale)
             } else {
                 existing.focalLengthPx = config.focalLengthPx
                 existing.screen = config.screen
+                existing.imageMirrored = config.imageMirrored
                 existing.faceScale = config.faceScale
             }
             recentFrames.clear() // old frames used the old geometry
@@ -656,6 +670,7 @@ class GazeTracker(
         if (pendingReset) {
             pendingReset = false
             dynamicCalibration.reset()
+            // Again: a frame already in progress may have saved after the request.
             storage.saveString(SELF_CALIBRATION_KEY, "")
             publishSelfCalibrationStatus()
         }
@@ -677,6 +692,7 @@ class GazeTracker(
         val frames = recentFrames.filter { it.timestampMs in request.windowStartMs..request.windowEndMs }
         val measured = arrayOfNulls<EyeAngles>(2)
         val truth = arrayOfNulls<EyeAngles>(2)
+        var enoughFrames = false
         for (eye in 0..1) {
             val m = ArrayList<EyeAngles>()
             val t = ArrayList<EyeAngles>()
@@ -687,6 +703,7 @@ class GazeTracker(
                 t += toward
             }
             if (m.size < MIN_SAMPLE_FRAMES) continue
+            enoughFrames = true
             val yaws = m.map { it.yaw }
             val pitches = m.map { it.pitch }
             // Only steady looks count: a wandering eye is not evidence.
@@ -695,7 +712,10 @@ class GazeTracker(
             truth[eye] = EyeAngles(median(t.map { it.yaw }), median(t.map { it.pitch }))
         }
         if (measured.all { it == null }) {
-            selfCalibrationStatus = selfCalibrationStatus.copy(lastSampleResult = "ignored: eyes not steady or not seen")
+            selfCalibrationStatus = selfCalibrationStatus.copy(
+                lastSampleResult = if (enoughFrames) "ignored: eyes not steady"
+                else "ignored: too few camera frames with the eyes visible"
+            )
             return false
         }
         val accepted = dynamicCalibration.addSample(measured, truth, request.weight, request.force)

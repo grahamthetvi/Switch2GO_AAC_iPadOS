@@ -54,6 +54,10 @@ class CameraManager: NSObject, ObservableObject {
     /// The front camera in use, once configured.
     private(set) var cameraDevice: AVCaptureDevice?
     private var rotationObservation: NSKeyValueObservation?
+    private var centerStageObservation: NSKeyValueObservation?
+    /// The user's Center Stage choice while self-calibrating gaze has it off.
+    /// Saved, so it can still be restored if the app closes in between.
+    private static let savedCenterStageKey = "centerStageEnabledBeforeSelfCalibration"
 
     override init() {
         super.init()
@@ -106,6 +110,7 @@ class CameraManager: NSObject, ObservableObject {
 
     deinit {
         rotationObservation?.invalidate()
+        centerStageObservation?.invalidate()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -241,6 +246,10 @@ class CameraManager: NSObject, ObservableObject {
         }
 
         cameraDevice = camera
+        // Zoom cannot be set while Center Stage is active, so set it when that ends.
+        centerStageObservation = camera.observe(\.isCenterStageActive, options: [.new]) { [weak self] _, _ in
+            self?.sessionQueue.async { self?.applyZoom() }
+        }
 
         do {
             // Configure camera for optimal face tracking
@@ -402,25 +411,58 @@ class CameraManager: NSObject, ObservableObject {
         let quality = AppSettings.shared.cameraQuality
         let centerStage = device.isCenterStageActive ? "on" : "off"
         return "Quality \(quality), zoom \(String(format: "%.1f", device.videoZoomFactor))×, "
-            + "FOV \(Int(device.activeFormat.videoFieldOfView))°, Center Stage \(centerStage)"
+            + "FOV \(Int(Self.fieldOfView(of: device)))°, Center Stage \(centerStage)"
     }
 
     /// Horizontal field of view (degrees, sensor long side) and zoom of the
     /// active camera format, for the self-calibrating gaze model.
     var fieldOfViewAndZoom: (fieldOfView: Float, zoom: Float)? {
         guard let device = cameraDevice else { return nil }
-        return (device.activeFormat.videoFieldOfView, Float(device.videoZoomFactor))
+        return (Self.fieldOfView(of: device), Float(device.videoZoomFactor))
+    }
+
+    /// Field of view of the frames the app actually receives. Ultra-wide cameras
+    /// can straighten the picture, which changes the angle it covers.
+    private static func fieldOfView(of device: AVCaptureDevice) -> Float {
+        let format = device.activeFormat
+        if device.isGeometricDistortionCorrectionSupported,
+           device.isGeometricDistortionCorrectionEnabled,
+           format.geometricDistortionCorrectedVideoFieldOfView > 0 {
+            return format.geometricDistortionCorrectedVideoFieldOfView
+        }
+        return format.videoFieldOfView
+    }
+
+    /// Whether the frames are mirrored like a selfie. The geometric gaze model
+    /// has to be told, because MediaPipe's landmarks look the same either way.
+    var isImageMirrored: Bool {
+        videoOutput.connection(with: .video)?.isVideoMirrored ?? false
     }
 
     /// Center Stage (iPad 9th gen and later) pans and zooms on its own, which
     /// changes the camera's geometry from frame to frame. The geometric gaze
-    /// model needs it off; otherwise leave it to the user.
+    /// model needs it off; otherwise put back the user's choice and leave it to them.
     func setCenterStageAllowed(_ allowed: Bool) {
+        let defaults = UserDefaults.standard
         if allowed {
+            if let wasEnabled = defaults.object(forKey: Self.savedCenterStageKey) as? Bool {
+                if !wasEnabled {
+                    defaults.removeObject(forKey: Self.savedCenterStageKey)
+                } else if cameraDevice?.activeFormat.isCenterStageSupported ?? true {
+                    // The app may only set this while it is in control.
+                    AVCaptureDevice.centerStageControlMode = .app
+                    AVCaptureDevice.isCenterStageEnabled = true
+                    defaults.removeObject(forKey: Self.savedCenterStageKey)
+                }
+            }
             AVCaptureDevice.centerStageControlMode = .user
         } else {
+            if defaults.object(forKey: Self.savedCenterStageKey) == nil {
+                defaults.set(AVCaptureDevice.isCenterStageEnabled, forKey: Self.savedCenterStageKey)
+            }
             AVCaptureDevice.centerStageControlMode = .app
             AVCaptureDevice.isCenterStageEnabled = false
+            sessionQueue.async { [weak self] in self?.applyZoom() }
         }
     }
 

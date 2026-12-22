@@ -4,7 +4,6 @@ import com.vocable.eyetracking.headpose.CanonicalFaceModel
 import com.vocable.eyetracking.headpose.FaceFitHeadPoseSolver
 import com.vocable.eyetracking.models.LandmarkPoint
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -25,7 +24,6 @@ class FaceFitHeadPoseSolverTest {
         assertEquals(0f, pose.pitch, 0.1f)
         assertEquals(0f, pose.roll, 0.1f)
         assertTrue(pose.fitErrorCm < 0.01f)
-        assertFalse(pose.isMirrored)
     }
 
     @Test
@@ -69,13 +67,12 @@ class FaceFitHeadPoseSolverTest {
     }
 
     @Test
-    fun mirroredImageIsDetectedAndReportedInImageSpace() {
+    fun mirroredImageIsReportedInImageSpace() {
         val normal = solver.solve(SyntheticFace.render(yaw = 20f, pitch = 10f), SyntheticFace.W, SyntheticFace.H)!!
         val mirrored = solver.solve(
             SyntheticFace.render(yaw = 20f, pitch = 10f, mirror = true),
             SyntheticFace.W, SyntheticFace.H
         )!!
-        assertTrue(mirrored.isMirrored)
         assertTrue(mirrored.fitErrorCm < 0.01f)
         // In the mirrored picture the nose points the other way across the image.
         assertEquals(-normal.yaw, mirrored.yaw, 0.2f)
@@ -148,6 +145,17 @@ internal object SyntheticFace {
         13 to floatArrayOf(0f, -3.994436f, 5.219482f)
     )
 
+    /**
+     * MediaPipe numbers a mirrored face by how it looks, so each side's
+     * landmark takes the number of its partner on the other side (33 ↔ 263).
+     */
+    private fun mirrorIndex(index: Int): Int = mirrorPairs[index] ?: index
+
+    private val mirrorPairs: Map<Int, Int> = listOf(
+        33 to 263, 133 to 362, 108 to 337, 116 to 345, 123 to 352,
+        50 to 280, 98 to 327, 129 to 358, 234 to 454
+    ).flatMap { (a, b) -> listOf(a to b, b to a) }.toMap()
+
     fun render(
         yaw: Float = 0f,
         pitch: Float = 0f,
@@ -167,7 +175,7 @@ internal object SyntheticFace {
             val z = r[6] * nx + r[7] * ny + r[8] * mz
             var u = (W / 2f + pxPerCm * x) / W
             if (mirror) u = 1f - u
-            points[index] = LandmarkPoint(u, (H / 2f - pxPerCm * y) / H, -pxPerCm * z / W)
+            points[if (mirror) mirrorIndex(index) else index] = LandmarkPoint(u, (H / 2f - pxPerCm * y) / H, -pxPerCm * z / W)
         }
         for (i in 0 until CanonicalFaceModel.count) {
             place(CanonicalFaceModel.indices[i], CanonicalFaceModel.x[i], CanonicalFaceModel.y[i], CanonicalFaceModel.z[i])
