@@ -95,7 +95,7 @@ struct MediaLibraryView: View {
                         NavigationLink {
                             // Pass the model in. This destination's body runs while SwiftUI
                             // resolves the navigation bar, before EnvironmentObject is installed.
-                            MediaLibraryDetailView(model: model, relativePath: item.relativePath)
+                            MediaLibraryDetailView(relativePath: item.relativePath, model: model)
                         } label: {
                             MediaLibraryRow(item: item)
                         }
